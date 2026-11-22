@@ -89,6 +89,12 @@ Standard 和 Legacy 包名相同，不能并装；相同签名且满足版本更
 
 APK 按变体和构建类型输出到 `app/build/outputs/apk/<flavor>/<buildType>/`。Debug 默认使用调试签名；Release 启用了代码与资源压缩，未配置发布签名时产出 `*-unsigned.apk`，需签名才能安装。比较包体积时先区分 Debug/Release，并看 APK ZIP 条目是否压缩：历史构建中 Standard 的 DEX 原始大小更小，但未压缩存放，APK 反而更大。遇到启动崩溃，先确认 `adb devices -l` 和实际安装包名，复现后读取 `adb logcat -d -b crash`，优先看 `Caused by` 和首条应用栈帧。
 
+### Android Studio 签名向导会多留一份 APK
+
+用 *Build → Generate Signed App Bundle / APK* 签名时，向导最后的 **Destination Folder** 默认是 `<module>/<flavor>/<buildType>/`，即 `app/standard/release/`、`app/legacy/release/`、`app/eink/release/`，与 Gradle 的输出目录 `app/build/outputs/apk/<flavor>/<buildType>/` 是两个独立位置。向导会先让 AGP 在 `build/outputs` 构建，再把 APK、`mapping.txt`、`output-metadata.json` 一并复制到 Destination Folder，所以两处会各出现一份、内容与时间戳完全相同（一次构建两次落盘，不是构建了两遍）。
+
+这个目录结构容易被误读成“`app/standard` 也是源码目录”。清理时注意：`gradlew clean` 只删 `app/build/`，**不会**动这些副本，它们会一直留旧文件；`.gitignore` 的 `app/*/release/` 已挡住，不会入库。工程里已删除这三处残留目录，以后签名时把 Destination Folder 指向 `app/build/outputs/apk/<flavor>/<buildType>` 或留空，就只会有一份产物。R8 的 `mapping.txt` 在 Gradle 侧的实际路径是 `app/build/outputs/mapping/<flavor><BuildType>/mapping.txt`（如 `standardRelease`），不是 `mapping/<flavor>/release/`。
+
 在受限环境（例如沙箱内只允许写工程目录）里跑构建时，Gradle wrapper 默认往用户目录写 `.gradle` 会被拒绝，需先把 `GRADLE_USER_HOME` 指向工程内的 `.gradle-home`：
 
 ```powershell
