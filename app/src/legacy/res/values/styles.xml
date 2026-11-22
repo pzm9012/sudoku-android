@@ -1,0 +1,4 @@
+<resources>
+    <!-- legacy 版(API 21+):Material 主题,界面由 Chrome 自绘;深色由 values-night 提供 -->
+    <style name="AppTheme" parent="@android:style/Theme.Material.Light.NoActionBar" />
+</resources>

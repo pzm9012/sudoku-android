@@ -1,0 +1,48 @@
+# ---------- Gradle ----------
+.gradle/
+# 沙箱/受限环境里把 GRADLE_USER_HOME 指到了工程内，缓存有 1.5 GB 量级，绝不入库
+.gradle-home/
+build/
+app/build/
+
+# ---------- 本地配置 ----------
+# SDK 路径按开发机生成，不入库
+local.properties
+
+# ---------- IDE ----------
+.idea/
+*.iml
+*.iws
+*.ipr
+captures/
+
+# ---------- 构建产物 ----------
+*.apk
+*.aab
+*.ap_
+*.dex
+output-metadata.json
+# 历史 Release 构建把产物落在 app/<flavor>/release/ 而不是 app/build/
+app/*/release/
+
+# ---------- 签名材料 ----------
+*.jks
+*.keystore
+keystore.properties
+
+# ---------- 图标生成中间物 ----------
+# 概念图与生成脚本只在本地保留；成品图标已作为 VectorDrawable 入库
+app-icons/
+dsh-image-gen/
+
+# ---------- 早期沙箱测试残留 ----------
+.verify/
+.persist_test
+
+# ---------- 系统文件 ----------
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---------- 日志 ----------
+*.log

@@ -1,0 +1,7 @@
+<resources>
+    <!-- standard 版(API 30+):系统 DeviceDefault DayNight 主题,对话框/菜单/开关用系统原生样式 -->
+    <style name="AppTheme" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>

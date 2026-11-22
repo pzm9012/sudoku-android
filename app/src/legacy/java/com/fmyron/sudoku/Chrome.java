@@ -1,0 +1,137 @@
+package com.fmyron.sudoku;
+
+import android.app.Dialog;
+import android.graphics.Color;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.StateListDrawable;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.PopupWindow;
+import android.widget.TextView;
+
+/** legacy 版(minSdk 21):全部自绘 Material 3 风格的对话框、菜单、分段按钮和开关。 */
+final class Chrome {
+    private Chrome() { }
+
+    interface OnPick { void pick(int index); }
+
+    private static Button textBtn(MainActivity m, String t) {
+        Button b = m.btn(t, 0, 0, Pal.primary, 20, 14);
+        b.setPadding(m.dp(16), 0, m.dp(16), 0);
+        return b;
+    }
+
+    /** 28dp 圆角容器、24sp 标题、右对齐文字按钮。title、neg 可为 null。 */
+    static void dialog(MainActivity m, String title, View body, String neg, String pos, Runnable onPos) {
+        final Dialog dlg = new Dialog(m);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout card = new LinearLayout(m);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(m.dp(24), m.dp(24), m.dp(24), m.dp(16));
+        card.setBackground(m.shape(Pal.floatingSurface, Pal.eink ? Color.BLACK : 0, 28));
+        if (title != null) {
+            TextView t = new TextView(m);
+            t.setText(title); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
+            t.setTextColor(Pal.onSurface);
+            card.addView(t);
+        }
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, -2);
+        if (title != null) bp.topMargin = m.dp(16);
+        card.addView(body, bp);
+        LinearLayout acts = new LinearLayout(m);
+        acts.setGravity(Gravity.END);
+        if (neg != null) {
+            Button n = textBtn(m, neg);
+            n.setOnClickListener(v -> dlg.dismiss());
+            acts.addView(n, new LinearLayout.LayoutParams(-2, m.dp(40)));
+        }
+        Button p = textBtn(m, pos);
+        p.setOnClickListener(v -> { dlg.dismiss(); if (onPos != null) onPos.run(); });
+        LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(-2, m.dp(40));
+        pp.leftMargin = m.dp(8);
+        acts.addView(p, pp);
+        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(-1, -2);
+        ap.topMargin = m.dp(24);
+        card.addView(acts, ap);
+        dlg.setContentView(card);
+        Window w = dlg.getWindow();
+        w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        int sw = m.getResources().getDisplayMetrics().widthPixels;
+        w.setLayout(Math.min(sw - m.dp(48), m.dp(560)), ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (Pal.eink) {
+            w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            w.setWindowAnimations(0);
+        }
+        dlg.show();
+    }
+
+    /** 12dp 圆角容器、48dp 行高、带水波纹的弹出菜单。 */
+    static void menu(MainActivity m, View anchor, String[] items, OnPick cb) {
+        final PopupWindow pw = new PopupWindow(m);
+        LinearLayout col = new LinearLayout(m);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setPadding(0, m.dp(8), 0, m.dp(8));
+        for (int i = 0; i < items.length; i++) {
+            final int k = i;
+            TextView it = new TextView(m);
+            it.setText(items[i]); it.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+            it.setTextColor(Pal.onSurface); it.setGravity(Gravity.CENTER_VERTICAL);
+            it.setPadding(m.dp(16), 0, m.dp(16), 0);
+            if (Pal.eink) {
+                // 菜单行不描边；按下或键盘聚焦时反白，保持黑白反馈和可操作性。
+                int[][] states = {{android.R.attr.state_pressed}, {android.R.attr.state_focused}, {}};
+                it.setTextColor(new ColorStateList(states, new int[]{Color.WHITE, Color.WHITE, Color.BLACK}));
+                StateListDrawable background = new StateListDrawable();
+                background.addState(states[0], new ColorDrawable(Color.BLACK));
+                background.addState(states[1], new ColorDrawable(Color.BLACK));
+                background.addState(states[2], new ColorDrawable(Color.WHITE));
+                it.setBackground(background);
+                it.setFocusable(true);
+            } else {
+                it.setBackground(m.ripple(0, 0, 0, (Pal.onSurface & 0x00FFFFFF) | 0x1F000000));
+            }
+            it.setOnClickListener(v -> { pw.dismiss(); cb.pick(k); });
+            col.addView(it, new LinearLayout.LayoutParams(-1, m.dp(48)));
+        }
+        pw.setContentView(col);
+        pw.setWidth(m.dp(176)); pw.setHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
+        pw.setBackgroundDrawable(m.shape(Pal.floatingSurface, Pal.eink ? Color.BLACK : 0, 12));
+        pw.setElevation(Pal.eink ? 0 : m.dp(6));
+        if (Pal.eink) pw.setAnimationStyle(0);
+        pw.setOutsideTouchable(true); pw.setFocusable(true);
+        pw.showAsDropDown(anchor, anchor.getWidth() - m.dp(176), 0);
+    }
+
+    /** 单选分段按钮:选中=容器色填充,未选中=描边。sel[0] 保存当前下标。 */
+    static View choice(MainActivity m, String[] names, final int[] sel) {
+        LinearLayout row = new LinearLayout(m);
+        row.setLayoutParams(new LinearLayout.LayoutParams(-1, m.dp(40)));
+        final Button[] bs = new Button[names.length];
+        final Runnable paint = () -> {
+            for (int i = 0; i < bs.length; i++) {
+                boolean on = i == sel[0];
+                int tc = on ? Pal.onContainer : Pal.onSurface;
+                bs[i].setBackground(m.ripple(on ? Pal.container : 0, on ? 0 : Pal.outline, 20,
+                        (tc & 0x00FFFFFF) | 0x33000000));
+                bs[i].setTextColor(tc);
+            }
+        };
+        for (int i = 0; i < bs.length; i++) {
+            final int k = i;
+            Button b = m.btn(names[i], 0, 0, Pal.onSurface, 20, 14);
+            b.setOnClickListener(v -> { sel[0] = k; paint.run(); });
+            bs[i] = b;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, 1);
+            if (i > 0) lp.leftMargin = m.dp(8);
+            row.addView(b, lp);
+        }
+        paint.run();
+        return row;
+    }
+}

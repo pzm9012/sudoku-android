@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">数独</string>
+    <bool name="eink_mode">false</bool>
+</resources>

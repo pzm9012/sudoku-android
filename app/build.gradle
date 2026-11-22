@@ -1,0 +1,51 @@
+plugins { id 'com.android.application' }
+android {
+    namespace = 'com.fmyron.sudoku'
+    compileSdk = 37
+    defaultConfig {
+        applicationId = 'com.fmyron.sudoku'
+        targetSdk = 37
+        versionCode = 1
+        versionName = '1.0'
+        manifestPlaceholders = [gameOrientation: 'portrait', gameConfigChanges: 'orientation|screenSize|keyboardHidden']
+    }
+    flavorDimensions = ['target']
+    productFlavors {
+        standard {
+            dimension = 'target'
+            minSdk = 30
+        }
+        legacy {
+            dimension = 'target'
+            minSdk = 21
+            versionNameSuffix = '-legacy'
+        }
+        eink {
+            dimension = 'target'
+            minSdk = 21
+            applicationIdSuffix = '.eink'
+            versionNameSuffix = '-eink'
+            manifestPlaceholders = [gameOrientation: 'unspecified', gameConfigChanges: 'keyboardHidden']
+        }
+    }
+    sourceSets {
+        eink.java.srcDir 'src/legacy/java'
+    }
+    buildTypes {
+        release {
+            minifyEnabled = true
+            shrinkResources = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}
+
+

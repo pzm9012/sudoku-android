@@ -1,0 +1,396 @@
+package com.fmyron.sudoku;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.app.UiAutomation;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.graphics.Rect;
+import android.os.Bundle;
+import android.os.Build;
+import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.TextView;
+
+/** Black-box regression suite implemented with the Android platform instrumentation APIs only. */
+public final class MainActivityUiTest extends Instrumentation {
+    private static final long UI_TIMEOUT_MS = 10_000;
+    private SharedPreferences settings;
+    private SharedPreferences game;
+    private java.util.Map<String, ?> originalGame;
+    private int originalMode;
+    private int originalPalette;
+    private boolean originalDynamic;
+    private volatile MainActivity latestActivity;
+
+    @Override
+    public void onCreate(Bundle arguments) {
+        super.onCreate(arguments);
+        start();
+    }
+
+    @Override
+    public void callActivityOnCreate(Activity activity, Bundle state) {
+        super.callActivityOnCreate(activity, state);
+        if (activity instanceof MainActivity) latestActivity = (MainActivity) activity;
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        Bundle result = new Bundle();
+        int resultCode = Activity.RESULT_OK;
+        try {
+            settings = getTargetContext().getSharedPreferences("settings", Activity.MODE_PRIVATE);
+            originalMode = settings.getInt("mode", 0);
+            originalPalette = settings.getInt("pal", 0);
+            originalDynamic = settings.getBoolean("dyn", false);
+            game = getTargetContext().getSharedPreferences("game", Activity.MODE_PRIVATE);
+            originalGame = new java.util.HashMap<>(game.getAll());
+            check(game.edit().clear().commit(), "Isolate game storage");
+            MainActivity activity = launchActivity();
+            testActivityCreatesPlayableBoardAndControls(activity);
+            waitForGameReady(activity);
+            testBoardSelectionFillUndoNotesAndHint(activity);
+            activity = testRestartRestoresProgressAndUndo(activity);
+            testNewGameCanBeCancelledWhileGenerating(activity);
+            testSettingsSwitchHasAccessibleTouchTargetAndThemeChangeRecreatesActivity(activity);
+            result.putString("stream", "\nAll MainActivity UI instrumentation checks passed.\n");
+        } catch (Throwable failure) {
+            result.putString("stream", "\nMainActivity UI instrumentation failure: " + failure + "\n");
+            result.putString("shortMsg", failure.toString());
+            resultCode = Activity.RESULT_CANCELED;
+        } finally {
+            if (latestActivity != null) {
+                runOnMainSync(() -> latestActivity.finish());
+                waitForIdleSync();
+            }
+            restoreGame();
+            restoreSettings();
+        }
+        finish(resultCode, result);
+    }
+
+    private void restoreGame() {
+        if (game == null || originalGame == null) return;
+        SharedPreferences.Editor edit = game.edit().clear();
+        for (java.util.Map.Entry<String, ?> entry : originalGame.entrySet()) {
+            String key = entry.getKey(); Object value = entry.getValue();
+            if (value instanceof String) edit.putString(key, (String) value);
+            else if (value instanceof Integer) edit.putInt(key, (Integer) value);
+            else if (value instanceof Long) edit.putLong(key, (Long) value);
+            else if (value instanceof Float) edit.putFloat(key, (Float) value);
+            else if (value instanceof Boolean) edit.putBoolean(key, (Boolean) value);
+            else if (value instanceof java.util.Set) {
+                @SuppressWarnings("unchecked") java.util.Set<String> set = (java.util.Set<String>) value;
+                edit.putStringSet(key, set);
+            }
+        }
+        edit.commit();
+    }
+
+    private MainActivity launchActivity() {
+        Intent intent = new Intent(getTargetContext(), MainActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        Activity activity = startActivitySync(intent);
+        if (!(activity instanceof MainActivity)) throw new AssertionError("MainActivity did not launch");
+        latestActivity = (MainActivity) activity;
+        return latestActivity;
+    }
+
+    private void testActivityCreatesPlayableBoardAndControls(MainActivity activity) {
+        check(activity.getWindow().getDecorView().isShown(), "Activity content should be visible");
+        check(findText(activity, "数独") != null, "Title should be visible");
+        check(findText(activity, "新游戏") != null, "New game action should be visible");
+        check(findText(activity, "标记") != null, "Mark action should be visible");
+        for (int n = 1; n <= 9; n++) check(findText(activity, String.valueOf(n)) != null,
+                "Missing number control " + n);
+    }
+
+    /** Wait for the asynchronous initial puzzle without assuming a fixed generation duration. */
+    private void waitForGameReady(MainActivity activity) {
+        BoardView board = findBoard(activity.getWindow().getDecorView());
+        check(board != null, "Sudoku board should exist");
+        long end = SystemClock.uptimeMillis() + 60_000;
+        while (SystemClock.uptimeMillis() < end) {
+            waitForIdleSync();
+            if (countFilled(board.given) > 0) return;
+            SystemClock.sleep(100);
+        }
+        throw new AssertionError("Initial puzzle generation did not finish within 60 seconds");
+    }
+
+    /** Real screen touch selects an empty cell; visible controls then mutate, undo, note, and hint it. */
+    private void testBoardSelectionFillUndoNotesAndHint(MainActivity activity) {
+        BoardView board = findBoard(activity.getWindow().getDecorView());
+        check(board != null, "Sudoku board should be present");
+        int cell = firstEmptyCell(board.given);
+        check(cell >= 0, "Generated puzzle should contain an empty cell");
+        int before = board.cur[cell];
+        tapCell(board, cell);
+        waitForIdleSync();
+        check(board.sel == cell, "Touching a board cell should select that cell");
+
+        clickText(activity, "9");
+        check(board.cur[cell] == 9, "Number control should fill the selected empty cell");
+        clickText(activity, "撤销");
+        check(board.cur[cell] == before, "Undo should restore the selected cell");
+
+        clickText(activity, "标记");
+        clickText(activity, "1");
+        check((board.notes[cell] & 1) != 0, "Mark mode should add a note to the selected empty cell");
+        clickText(activity, "撤销");
+        check(board.notes[cell] == 0, "Undo should remove the just-added note");
+
+        clickText(activity, "提示");
+        check(board.cur[cell] == board.sol[cell] && board.cur[cell] != 0,
+                "Hint should fill the selected empty cell with its solution");
+        clickText(activity, "撤销");
+        check(board.cur[cell] == 0, "Undo after hint should leave the board clean for the next test");
+    }
+
+    private MainActivity testRestartRestoresProgressAndUndo(MainActivity activity) {
+        BoardView board = findBoard(activity.getWindow().getDecorView());
+        int cell = firstEmptyCell(board.given), noteCell = -1;
+        for (int i = cell + 1; i < 81; i++) if (board.given[i] == 0) { noteCell = i; break; }
+        check(noteCell >= 0, "Need two editable cells");
+        int[] given = board.given.clone(), sol = board.sol.clone();
+        // The preceding test leaves mark mode enabled.
+        clickText(activity, "标记");
+        tapCell(board, cell); waitForIdleSync(); clickText(activity, "2");
+        tapCell(board, noteCell); waitForIdleSync(); clickText(activity, "标记"); clickText(activity, "3");
+        runOnMainSync(activity::finish); waitForIdleSync();
+        MainActivity restored = launchActivity();
+        BoardView restoredBoard = findBoard(restored.getWindow().getDecorView());
+        check(java.util.Arrays.equals(given, restoredBoard.given), "Puzzle survives restart");
+        check(java.util.Arrays.equals(sol, restoredBoard.sol), "Solution survives restart");
+        check(restoredBoard.cur[cell] == 2, "Filled value survives restart");
+        check(restoredBoard.notes[noteCell] == 4, "Notes survive restart");
+        clickText(restored, "撤销");
+        check(restoredBoard.notes[noteCell] == 0, "Note undo survives restart");
+        clickText(restored, "撤销");
+        check(restoredBoard.cur[cell] == 0, "Value undo survives restart");
+        clickText(restored, "标记");
+        return restored;
+    }
+
+    /** Start another game after returning the board to a clean state; assert and cancel in one UI turn. */
+    private void testNewGameCanBeCancelledWhileGenerating(MainActivity activity) {
+        runOnMainSync(() -> {
+            View action = findText(activity, "新游戏");
+            check(action != null && action.isEnabled(), "New game should be enabled after generation");
+            action.performClick(); // Board is clean, so no discard confirmation is shown.
+            View status = findText(activity, "生成中…");
+            check(status instanceof TextView, "Generation status should appear synchronously");
+            check(!action.isEnabled(), "New game action should be disabled during generation");
+            View cancel = findText(activity, "取消");
+            check(cancel != null && cancel.isShown() && cancel.isEnabled(),
+                    "Cancel action should be available during generation");
+            cancel.performClick();
+        });
+        waitForIdleSync();
+        View action = findText(activity, "新游戏");
+        View cancel = findText(activity, "取消");
+        check(action != null && action.isEnabled(), "New game should be enabled after cancellation");
+        check(cancel != null && !cancel.isShown(), "Cancel action should disappear after cancellation");
+    }
+
+    private void clickText(MainActivity activity, String text) {
+        final View[] target = new View[1];
+        runOnMainSync(() -> {
+            target[0] = findText(activity, text);
+            check(target[0] != null && target[0].isEnabled(), "Visible enabled control: " + text);
+            target[0].performClick();
+        });
+        waitForIdleSync();
+    }
+
+    private void tapCell(BoardView board, int index) {
+        int[] location = new int[2];
+        board.getLocationOnScreen(location);
+        int x = location[0] + Math.round((index % 9 + 0.5f) * board.getWidth() / 9f);
+        int y = location[1] + Math.round((index / 9 + 0.5f) * board.getHeight() / 9f);
+        tapScreen(getUiAutomation(), x, y);
+    }
+
+    private static int countFilled(int[] cells) {
+        int n = 0;
+        for (int value : cells) if (value != 0) n++;
+        return n;
+    }
+
+    private static int firstEmptyCell(int[] given) {
+        for (int i = 0; i < given.length; i++) if (given[i] == 0) return i;
+        return -1;
+    }
+
+    private static BoardView findBoard(View view) {
+        if (view instanceof BoardView) return (BoardView) view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                BoardView found = findBoard(group.getChildAt(i));
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    /** Exercise the real settings dialog, the actual switch touch target, and theme-driven Activity recreation. */
+    private void testSettingsSwitchHasAccessibleTouchTargetAndThemeChangeRecreatesActivity(MainActivity first) throws Exception {
+        if (first.getResources().getBoolean(R.bool.eink_mode)) return; // e-ink intentionally exposes About only.
+        UiAutomation automation = getUiAutomation();
+        tapAccessibilityText(automation, "菜单");
+        AccessibilityNodeInfo settingsItem = waitForNodeText(automation, "设置", UI_TIMEOUT_MS);
+        check(settingsItem != null, "Settings menu item should appear");
+        check(settingsItem.performAction(AccessibilityNodeInfo.ACTION_CLICK), "Settings item should be actionable");
+
+        AccessibilityNodeInfo switchNode = waitForNodeClass(automation, "android.widget.Switch", UI_TIMEOUT_MS);
+        check(switchNode != null, "Dynamic-color control should expose switch semantics");
+        check(switchNode.isClickable(), "Switch should be clickable/accessibility actionable");
+        Rect bounds = new Rect();
+        switchNode.getBoundsInScreen(bounds);
+        float density = first.getResources().getDisplayMetrics().density;
+        check(bounds.height() >= Math.round(48f * density), "Switch touch target should be at least 48dp high: " + bounds);
+        if (Build.VERSION.SDK_INT >= 31) {
+            boolean wasChecked = switchNode.isChecked();
+            tapScreen(automation, bounds.centerX(), bounds.centerY());
+            AccessibilityNodeInfo afterTap = waitForNodeClass(automation, "android.widget.Switch", UI_TIMEOUT_MS);
+            check(afterTap != null && afterTap.isChecked() != wasChecked, "Center touch should toggle the switch");
+        } else {
+            check(!switchNode.isEnabled(), "Dynamic-color switch should be disabled below Android 12");
+        }
+
+        int oldNight = first.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        String theme = oldNight == Configuration.UI_MODE_NIGHT_YES ? "浅色" : "深色";
+        AccessibilityNodeInfo themeOption = waitForNodeText(automation, theme, UI_TIMEOUT_MS);
+        check(themeOption != null && themeOption.performAction(AccessibilityNodeInfo.ACTION_CLICK),
+                "Theme choice should be accessible: " + theme);
+        AccessibilityNodeInfo confirm = waitForNodeText(automation, "确定", UI_TIMEOUT_MS);
+        check(confirm != null, "Settings confirmation button should appear");
+
+        check(confirm.performAction(AccessibilityNodeInfo.ACTION_CLICK), "Confirm should accept settings");
+        MainActivity replacement = waitForReplacement(first);
+        check(replacement != null, "Theme change should recreate MainActivity");
+        int expected = "深色".equals(theme) ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO;
+        int actual = replacement.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        check(expected == actual, "Recreated activity should apply selected theme");
+
+        ViewGroup content = replacement.findViewById(android.R.id.content);
+        check(content != null && content.getChildCount() > 0, "Recreated content layout should exist");
+        View root = content.getChildAt(0);
+        float newDensity = replacement.getResources().getDisplayMetrics().density;
+        check(root.getPaddingLeft() >= Math.round(16f * newDensity), "Root left spacing should retain >=16dp base padding");
+        check(root.getPaddingTop() >= Math.round(8f * newDensity), "Root top spacing should retain >=8dp base padding");
+    }
+
+    private MainActivity waitForReplacement(MainActivity previous) {
+        long end = SystemClock.uptimeMillis() + UI_TIMEOUT_MS;
+        while (SystemClock.uptimeMillis() < end) {
+            waitForIdleSync();
+            MainActivity observed = latestActivity;
+            if (observed != null && observed != previous && !observed.isFinishing()) return observed;
+            SystemClock.sleep(100);
+        }
+        return null;
+    }
+
+    private static View findText(Activity activity, String text) {
+        return findTextIn(activity.getWindow().getDecorView(), text);
+    }
+
+    private static View findTextIn(View view, String text) {
+        if (view instanceof TextView && text.contentEquals(((TextView) view).getText())) return view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = findTextIn(group.getChildAt(i), text);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static AccessibilityNodeInfo waitForNodeText(UiAutomation automation, String text, long timeout) {
+        long end = SystemClock.uptimeMillis() + timeout;
+        while (SystemClock.uptimeMillis() < end) {
+            AccessibilityNodeInfo root = automation.getRootInActiveWindow();
+            AccessibilityNodeInfo result = root == null ? null : findNodeText(root, text);
+            if (result != null) return result;
+            SystemClock.sleep(100);
+        }
+        return null;
+    }
+
+    private static AccessibilityNodeInfo findNodeText(AccessibilityNodeInfo node, String text) {
+        CharSequence label = node.getText();
+        CharSequence description = node.getContentDescription();
+        if ((label != null && text.contentEquals(label)) || (description != null && text.contentEquals(description))) return node;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) {
+                AccessibilityNodeInfo result = findNodeText(child, text);
+                if (result != null) return result;
+            }
+        }
+        return null;
+    }
+
+    private static AccessibilityNodeInfo waitForNodeClass(UiAutomation automation, String className, long timeout) {
+        long end = SystemClock.uptimeMillis() + timeout;
+        while (SystemClock.uptimeMillis() < end) {
+            AccessibilityNodeInfo root = automation.getRootInActiveWindow();
+            AccessibilityNodeInfo result = root == null ? null : findNodeClass(root, className);
+            if (result != null) return result;
+            SystemClock.sleep(100);
+        }
+        return null;
+    }
+
+    private static AccessibilityNodeInfo findNodeClass(AccessibilityNodeInfo node, String className) {
+        if (className.contentEquals(node.getClassName())) return node;
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) {
+                AccessibilityNodeInfo result = findNodeClass(child, className);
+                if (result != null) return result;
+            }
+        }
+        return null;
+    }
+
+    private void tapAccessibilityText(UiAutomation automation, String text) {
+        AccessibilityNodeInfo node = waitForNodeText(automation, text, UI_TIMEOUT_MS);
+        check(node != null, "Accessible UI element should appear: " + text);
+        check(node.performAction(AccessibilityNodeInfo.ACTION_CLICK), "Accessibility click should work: " + text);
+    }
+
+    private void tapScreen(UiAutomation automation, int x, int y) {
+        long down = SystemClock.uptimeMillis();
+        MotionEvent event = MotionEvent.obtain(down, down, MotionEvent.ACTION_DOWN, x, y, 0);
+        event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        boolean downSent = automation.injectInputEvent(event, true);
+        event.recycle();
+        check(downSent, "Touch down injection should succeed");
+        MotionEvent up = MotionEvent.obtain(down, SystemClock.uptimeMillis() + 40,
+                MotionEvent.ACTION_UP, x, y, 0);
+        up.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        boolean upSent = automation.injectInputEvent(up, true);
+        up.recycle();
+        check(upSent, "Touch up injection should succeed");
+    }
+
+    private void restoreSettings() {
+        if (settings != null) settings.edit().putInt("mode", originalMode).putInt("pal", originalPalette)
+                .putBoolean("dyn", originalDynamic).commit();
+    }
+
+    private static void check(boolean condition, String message) {
+        if (!condition) throw new AssertionError(message);
+    }
+}

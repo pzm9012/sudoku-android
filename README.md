@@ -1,0 +1,88 @@
+# 数独 · Android
+
+轻量、离线的 Android 数独应用。使用 Java 与系统控件实现，棋盘用 Canvas 自绘，不打包原生库、不按 ABI 拆包，面向弱 CPU 与小内存设备。
+
+同一套游戏逻辑构建出三个变体：常规版、Legacy 版（下探到 Android 5.0）和 Eink 版（电子墨水屏）。
+
+## 功能
+
+- 简单、中等、困难、极限四档难度，给定数目标分别为 40 / 32 / 28 / 24；不设计时
+- 数字键盘、撤销、清除、候选标记（按 1–9 映射到格内九宫位置）、提示、新游戏
+- 开局含唯一解与答案一致性复核；放弃当前进度前会请求确认
+- 深浅模式支持浅色、深色、跟随系统；配色可固定，Android 12 及以上还可跟随系统动态取色
+- 菜单、设置、关于跟随当前配色
+- Eink 版：纯白背景、黑色文字，选中／提示／错误分别用单框、双框、下划线表示；横屏把数字键放在棋盘右侧，竖屏放在下方；关闭按键缩放、水波纹和窗口动画
+
+## 变体
+
+| Flavor | 最低系统 | 应用 ID | 外观与差异 |
+| --- | --- | --- | --- |
+| `standard` | Android 11 / API 30 | `com.fmyron.sudoku` | 系统对话框、单选控件及列表弹窗，应用色板参与着色 |
+| `legacy` | Android 5.0 / API 21 | `com.fmyron.sudoku` | 自绘 Material 3 风格的弹窗、菜单和分段控件；版本名带 `-legacy` 后缀 |
+| `eink` | Android 5.0 / API 21 | `com.fmyron.sudoku.eink` | 黑白高对比，复用 Legacy 的弹窗代码；版本名带 `-eink` 后缀 |
+
+`standard` 与 `legacy` 包名相同，不能并装；`eink` 可以与其中任一版本并装。
+
+## 构建
+
+需要 JDK 17 与 Android SDK（`compileSdk` / `targetSdk` 37）。Gradle Wrapper 固定 9.9.1，AGP 9.3.0；AGP 9.3.0 明确要求 Gradle ≥ 9.5.0。
+
+```powershell
+# 三个变体的 Debug 包
+.\gradlew.bat assembleStandardDebug assembleLegacyDebug assembleEinkDebug
+
+# 墨水屏 Release（启用代码与资源压缩）
+.\gradlew.bat assembleEinkRelease
+```
+
+APK 输出到 `app/build/outputs/apk/<flavor>/<buildType>/`。未配置发布签名时 Release 产出 `*-unsigned.apk`，需要签名后才能安装。
+
+> 在沙箱或只允许写工程目录的环境里，Gradle 默认写 `%USERPROFILE%\.gradle` 会被拒绝，需先把 `GRADLE_USER_HOME` 指向工程内的 `.gradle-home`：
+>
+> ```powershell
+> $env:GRADLE_USER_HOME = (Resolve-Path .\.gradle-home).Path
+> ```
+
+## 测试与静态检查
+
+```powershell
+# JVM 单元测试（SudokuTest、GameStateTest 共 6 条用例）
+.\gradlew.bat testLegacyDebugUnitTest
+
+# 静态检查
+.\gradlew.bat lintLegacyDebug
+```
+
+`app/src/androidTest` 下还有一条 `MainActivityUiTest`，需要连接设备或 AVD 才能运行。
+
+## 代码结构
+
+- [app/build.gradle](app/build.gradle)：版本、包 ID、三个变体、最低 API、Eink 源集
+- [MainActivity.java](app/src/main/java/com/fmyron/sudoku/MainActivity.java)：界面、交互、偏好与配置变更后的状态恢复
+- [BoardView.java](app/src/main/java/com/fmyron/sudoku/BoardView.java)：棋盘、自绘数字与候选标记、选中与提示反馈
+- [Sudoku.java](app/src/main/java/com/fmyron/sudoku/Sudoku.java)：题目生成与唯一解校验
+- [Pal.java](app/src/main/java/com/fmyron/sudoku/Pal.java)、[M3Switch.java](app/src/main/java/com/fmyron/sudoku/M3Switch.java)：色板与共用开关
+- `app/src/standard`、`app/src/legacy` 的 `Chrome.java` 与 `app/src/eink/res`：各变体的菜单、弹窗和主题差异
+
+## 应用图标
+
+图标是矢量自适应图标，没有位图依赖（API 21–25 的回退位图除外）。两套配色共用同一份几何：
+
+- 彩色版：白底、浅靛蓝细框、浅靛蓝内板、黑色数字
+- 墨水屏版：白底、纯黑框线与数字
+
+「关于」对话框使用按外框裁切的 `drawable/ic_about_logo.xml`。所有图标都以 VectorDrawable 形式入库（彩色版在 `app/src/main/res`，墨水屏版在 `app/src/eink/res`），构建时不需要额外工具。
+
+图标是用矢量脚本生成的：几何与配色写成常量，字形轮廓取自 DejaVu Sans 的贝塞尔路径（该字体的 Bitstream Vera 衍生许可允许嵌入）。生成脚本与概念图属于本地工具，不在仓库内；需要重画时改脚本常量后重跑，输出覆盖上述 drawable、`mipmap-anydpi-v26` 自适应图标、5 组密度回退位图和预览图。
+
+## 已知限制
+
+- 尚未在真机上做完整验证：Android 5.x 安装启动、32 位 ARM 设备、Android 17 的系统栏与窗口边距、Eink 的实际残影表现都还待测
+- 极限难度的给定数目标为 24，有限次重试下仍可能达不到；给定数不等于解题技巧难度
+- 图标外框在圆形遮罩下会被切掉四角（外框半对角约 41dp，超出 66dp 安全圆的半径）
+- 固定屏幕方向在 Android 16 起会被系统忽略
+- 未声明开源许可证
+
+## 文档
+
+更详细的开发记录、构建排查、配色决策与验证记录见 [PROJECT_MEMORY.md](PROJECT_MEMORY.md)。

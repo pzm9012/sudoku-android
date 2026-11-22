@@ -1,0 +1,63 @@
+package com.fmyron.sudoku;
+
+import org.junit.Test;
+import static org.junit.Assert.*;
+import java.util.zip.CRC32;
+
+public class GameStateTest {
+    private GameState sample() {
+        GameState s = new GameState();
+        for (int i = 0; i < 81; i++) {
+            int row = i / 9, col = i % 9;
+            s.sol[i] = (row * 3 + row / 3 + col) % 9 + 1;
+            s.given[i] = col == 0 ? s.sol[i] : 0;
+            s.cur[i] = s.given[i];
+        }
+        s.level = 3; s.cur[1] = 9; s.notes[2] = 257;
+        s.undo[0] = 10; s.undo[1] = 100000 + 2 * 512; s.undoN = 2;
+        s.sel = 2; s.hint = 1; s.noteMode = true;
+        return s;
+    }
+
+    @Test public void roundTripRetainsAllFieldsAndUndoOrder() {
+        GameState a = sample(), b = GameState.decode(a.encode());
+        assertNotNull(b);
+        assertArrayEquals(a.given, b.given); assertArrayEquals(a.cur, b.cur);
+        assertArrayEquals(a.sol, b.sol); assertArrayEquals(a.notes, b.notes);
+        assertArrayEquals(a.undo, b.undo); assertEquals(a.undoN, b.undoN);
+        assertEquals(a.level, b.level); assertEquals(a.sel, b.sel); assertEquals(a.hint, b.hint);
+        assertTrue(b.noteMode);
+    }
+
+    private String replaceByteWithValidCrc(String encoded, int offset, int value) {
+        byte[] bytes = new byte[encoded.length() / 2];
+        for (int i = 0; i < bytes.length; i++) bytes[i] = (byte) Integer.parseInt(encoded.substring(i * 2, i * 2 + 2), 16);
+        bytes[offset] = (byte) value;
+        CRC32 crc = new CRC32(); crc.update(bytes, 0, bytes.length - 4);
+        long c = crc.getValue();
+        for (int i = 0; i < 4; i++) bytes[bytes.length - 4 + i] = (byte) (c >>> (24 - 8 * i));
+        StringBuilder result = new StringBuilder();
+        for (byte b : bytes) result.append(String.format(java.util.Locale.ROOT, "%02x", b & 255));
+        return result.toString();
+    }
+
+    @Test public void rejectsTruncatedCorruptAndUnsupportedSnapshots() {
+        String text = sample().encode();
+        assertNull(GameState.decode(null)); assertNull(GameState.decode("bad"));
+        assertNull(GameState.decode(text.substring(0, text.length() - 2)));
+        assertNull(GameState.decode(text.substring(0, 20) + "ff" + text.substring(22)));
+        assertNull(GameState.decode(replaceByteWithValidCrc(text, 0, 0)));
+        assertNull(GameState.decode(replaceByteWithValidCrc(text, 4, 4)));
+        assertNull(GameState.decode(replaceByteWithValidCrc(text, 8, 255)));
+        assertNull(GameState.decode(replaceByteWithValidCrc(text, 10, 10)));
+        // Break the completed solution while retaining a valid checksum.
+        assertNull(GameState.decode(replaceByteWithValidCrc(text, 10 + 162, 0)));
+    }
+
+    @Test public void rejectsInvalidUndoAndClues() {
+        GameState s = sample(); s.undo[0] = 810;
+        try { s.encode(); fail("invalid undo accepted"); } catch (IllegalArgumentException expected) { }
+        s = sample(); s.cur[0] = 0;
+        try { s.encode(); fail("changed clue accepted"); } catch (IllegalArgumentException expected) { }
+    }
+}
