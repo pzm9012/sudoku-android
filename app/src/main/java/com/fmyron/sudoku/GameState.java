@@ -6,8 +6,17 @@ import java.util.zip.CRC32;
 /** Versioned, checksummed snapshot. Parsing never exposes a partial state. */
 final class GameState {
     private static final int MAGIC = 0x53444b31;
+    static final int UNDO_CAPACITY = 200;
+    /** 编码字节数 = 头部 + 三个 81 格盘面 + 81 个标记位 + 撤销栈 + CRC。 */
+    private static final int HEADER_BYTES = 4 /*magic*/ + 1 /*level*/ + 1 /*noteMode*/
+            + 1 /*sel*/ + 1 /*hint*/ + 2 /*undoN*/;
+    private static final int BOARD_BYTES = 81 * 3 + 81 * 2;
+    private static final int CRC_BYTES = 4;
+    private static final int MIN_HEX = (HEADER_BYTES + BOARD_BYTES + CRC_BYTES) * 2;
+    private static final int MAX_HEX = MIN_HEX + UNDO_CAPACITY * 4 * 2;
+
     final int[] given = new int[81], cur = new int[81], sol = new int[81], notes = new int[81];
-    final int[] undo = new int[200];
+    final int[] undo = new int[UNDO_CAPACITY];
     int undoN, level, sel = -1, hint = -1;
     boolean noteMode;
 
@@ -34,7 +43,8 @@ final class GameState {
     }
 
     static GameState decode(String text) {
-        if (text == null || text.length() < 838 || text.length() > 2438 || (text.length() & 1) != 0) return null;
+        if (text == null || text.length() < MIN_HEX || text.length() > MAX_HEX
+                || (text.length() & 1) != 0) return null;
         try {
             byte[] data = new byte[text.length() / 2];
             for (int i = 0; i < data.length; i++) {
@@ -62,6 +72,9 @@ final class GameState {
     private boolean valid() {
         if (level < 0 || level >= Sudoku.CLUES.length || undoN < 0 || undoN > undo.length
                 || sel < -1 || sel >= 81 || hint < -1 || hint >= 81) return false;
+        // 注意:只校验 here-and-now 一定成立的约束。cur 允许冲突(玩家填错时会与同行/列/宫
+        // 重复),notes 也允许残留在已填格上(填数字只是隐藏标记,清空后仍会恢复),
+        // 因此这两项不能作为拒绝条件,否则会把正常对局判为损坏。
         int[] rows = new int[9], cols = new int[9], boxes = new int[9];
         for (int i = 0; i < 81; i++) {
             int v = sol[i];

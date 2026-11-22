@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 简体中文。默认资源为英文(values/strings.xml),此处覆盖全部界面文字。 -->
+<resources>
+    <string name="app_name">数独</string>
+
+    <!-- 顶栏、菜单与通用动作 -->
+    <string name="menu">菜单</string>
+    <string name="settings">设置</string>
+    <string name="about">关于</string>
+    <string name="action_new_game">新游戏</string>
+    <string name="action_undo">撤销</string>
+    <string name="action_clear">清除</string>
+    <string name="action_mark">标记</string>
+    <string name="action_hint">提示</string>
+    <string name="action_cancel">取消</string>
+    <string name="action_ok">确定</string>
+
+    <!-- 难度，顺序须与 Sudoku.CLUES 一致 -->
+    <string-array name="difficulty_names">
+        <item>简单</item>
+        <item>中等</item>
+        <item>困难</item>
+        <item>极限</item>
+    </string-array>
+
+    <string name="confirm_new_game_title">开始新游戏</string>
+    <string name="confirm_new_game_message">当前进度将丢失,确定重新开始吗?</string>
+    <string name="confirm_level_title">切换难度</string>
+    <string name="confirm_level_message">切换到「%1$s」将放弃当前进度,确定吗?</string>
+
+    <!-- 设置 -->
+    <string name="appearance_dark_mode">深浅模式</string>
+    <string name="appearance_palette">配色</string>
+    <string name="label_follow_system">跟随系统</string>
+    <string name="label_light">浅色</string>
+    <string name="label_dark">深色</string>
+    <string name="dynamic_color">跟随系统取色</string>
+    <string name="dynamic_color_requires_12">跟随系统取色(需 Android 12+)</string>
+    <string-array name="palette_names">
+        <item>靛蓝</item>
+        <item>青蓝</item>
+        <item>紫</item>
+        <item>蓝</item>
+        <item>绿</item>
+        <item>橙</item>
+    </string-array>
+
+    <!-- 关于 -->
+    <string name="about_version">版本 %1$s (%2$s)</string>
+
+    <!-- 状态栏文字 -->
+    <string name="status_solved">恭喜,完成!</string>
+    <string name="status_generating">生成中…</string>
+    <string name="status_generation_failed">生成失败，请点击新游戏重试</string>
+    <string name="status_no_board">暂无棋盘，请点击新游戏开始</string>
+</resources>

@@ -105,11 +105,16 @@ public final class MainActivityUiTest extends Instrumentation {
 
     private void testActivityCreatesPlayableBoardAndControls(MainActivity activity) {
         check(activity.getWindow().getDecorView().isShown(), "Activity content should be visible");
-        check(findText(activity, "数独") != null, "Title should be visible");
-        check(findText(activity, "新游戏") != null, "New game action should be visible");
-        check(findText(activity, "标记") != null, "Mark action should be visible");
+        check(findText(activity, str(activity, R.string.app_name)) != null, "Title should be visible");
+        check(findText(activity, str(activity, R.string.action_new_game)) != null, "New game action should be visible");
+        check(findText(activity, str(activity, R.string.action_mark)) != null, "Mark action should be visible");
         for (int n = 1; n <= 9; n++) check(findText(activity, String.valueOf(n)) != null,
                 "Missing number control " + n);
+    }
+
+    /** Resolve a UI string from resources so the suite is independent of the device language. */
+    private static String str(Activity activity, int id) {
+        return activity.getString(id);
     }
 
     /** Wait for the asynchronous initial puzzle without assuming a fixed generation duration. */
@@ -138,19 +143,19 @@ public final class MainActivityUiTest extends Instrumentation {
 
         clickText(activity, "9");
         check(board.cur[cell] == 9, "Number control should fill the selected empty cell");
-        clickText(activity, "撤销");
+        clickText(activity, str(activity, R.string.action_undo));
         check(board.cur[cell] == before, "Undo should restore the selected cell");
 
-        clickText(activity, "标记");
+        clickText(activity, str(activity, R.string.action_mark));
         clickText(activity, "1");
         check((board.notes[cell] & 1) != 0, "Mark mode should add a note to the selected empty cell");
-        clickText(activity, "撤销");
+        clickText(activity, str(activity, R.string.action_undo));
         check(board.notes[cell] == 0, "Undo should remove the just-added note");
 
-        clickText(activity, "提示");
+        clickText(activity, str(activity, R.string.action_hint));
         check(board.cur[cell] == board.sol[cell] && board.cur[cell] != 0,
                 "Hint should fill the selected empty cell with its solution");
-        clickText(activity, "撤销");
+        clickText(activity, str(activity, R.string.action_undo));
         check(board.cur[cell] == 0, "Undo after hint should leave the board clean for the next test");
     }
 
@@ -161,9 +166,10 @@ public final class MainActivityUiTest extends Instrumentation {
         check(noteCell >= 0, "Need two editable cells");
         int[] given = board.given.clone(), sol = board.sol.clone();
         // The preceding test leaves mark mode enabled.
-        clickText(activity, "标记");
+        clickText(activity, str(activity, R.string.action_mark));
         tapCell(board, cell); waitForIdleSync(); clickText(activity, "2");
-        tapCell(board, noteCell); waitForIdleSync(); clickText(activity, "标记"); clickText(activity, "3");
+        tapCell(board, noteCell); waitForIdleSync();
+        clickText(activity, str(activity, R.string.action_mark)); clickText(activity, "3");
         runOnMainSync(activity::finish); waitForIdleSync();
         MainActivity restored = launchActivity();
         BoardView restoredBoard = findBoard(restored.getWindow().getDecorView());
@@ -171,31 +177,34 @@ public final class MainActivityUiTest extends Instrumentation {
         check(java.util.Arrays.equals(sol, restoredBoard.sol), "Solution survives restart");
         check(restoredBoard.cur[cell] == 2, "Filled value survives restart");
         check(restoredBoard.notes[noteCell] == 4, "Notes survive restart");
-        clickText(restored, "撤销");
+        clickText(restored, str(restored, R.string.action_undo));
         check(restoredBoard.notes[noteCell] == 0, "Note undo survives restart");
-        clickText(restored, "撤销");
+        clickText(restored, str(restored, R.string.action_undo));
         check(restoredBoard.cur[cell] == 0, "Value undo survives restart");
-        clickText(restored, "标记");
+        clickText(restored, str(restored, R.string.action_mark));
         return restored;
     }
 
     /** Start another game after returning the board to a clean state; assert and cancel in one UI turn. */
     private void testNewGameCanBeCancelledWhileGenerating(MainActivity activity) {
+        final String newGame = str(activity, R.string.action_new_game);
+        final String generating = str(activity, R.string.status_generating);
+        final String cancelLabel = str(activity, R.string.action_cancel);
         runOnMainSync(() -> {
-            View action = findText(activity, "新游戏");
+            View action = findText(activity, newGame);
             check(action != null && action.isEnabled(), "New game should be enabled after generation");
             action.performClick(); // Board is clean, so no discard confirmation is shown.
-            View status = findText(activity, "生成中…");
+            View status = findText(activity, generating);
             check(status instanceof TextView, "Generation status should appear synchronously");
             check(!action.isEnabled(), "New game action should be disabled during generation");
-            View cancel = findText(activity, "取消");
+            View cancel = findText(activity, cancelLabel);
             check(cancel != null && cancel.isShown() && cancel.isEnabled(),
                     "Cancel action should be available during generation");
             cancel.performClick();
         });
         waitForIdleSync();
-        View action = findText(activity, "新游戏");
-        View cancel = findText(activity, "取消");
+        View action = findText(activity, newGame);
+        View cancel = findText(activity, cancelLabel);
         check(action != null && action.isEnabled(), "New game should be enabled after cancellation");
         check(cancel != null && !cancel.isShown(), "Cancel action should disappear after cancellation");
     }
@@ -245,8 +254,8 @@ public final class MainActivityUiTest extends Instrumentation {
     private void testSettingsSwitchHasAccessibleTouchTargetAndThemeChangeRecreatesActivity(MainActivity first) throws Exception {
         if (first.getResources().getBoolean(R.bool.eink_mode)) return; // e-ink intentionally exposes About only.
         UiAutomation automation = getUiAutomation();
-        tapAccessibilityText(automation, "菜单");
-        AccessibilityNodeInfo settingsItem = waitForNodeText(automation, "设置", UI_TIMEOUT_MS);
+        tapAccessibilityText(automation, str(first, R.string.menu));
+        AccessibilityNodeInfo settingsItem = waitForNodeText(automation, str(first, R.string.settings), UI_TIMEOUT_MS);
         check(settingsItem != null, "Settings menu item should appear");
         check(settingsItem.performAction(AccessibilityNodeInfo.ACTION_CLICK), "Settings item should be actionable");
 
@@ -267,17 +276,18 @@ public final class MainActivityUiTest extends Instrumentation {
         }
 
         int oldNight = first.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
-        String theme = oldNight == Configuration.UI_MODE_NIGHT_YES ? "浅色" : "深色";
+        boolean wasNight = oldNight == Configuration.UI_MODE_NIGHT_YES;
+        String theme = str(first, wasNight ? R.string.label_light : R.string.label_dark);
         AccessibilityNodeInfo themeOption = waitForNodeText(automation, theme, UI_TIMEOUT_MS);
         check(themeOption != null && themeOption.performAction(AccessibilityNodeInfo.ACTION_CLICK),
                 "Theme choice should be accessible: " + theme);
-        AccessibilityNodeInfo confirm = waitForNodeText(automation, "确定", UI_TIMEOUT_MS);
+        AccessibilityNodeInfo confirm = waitForNodeText(automation, str(first, R.string.action_ok), UI_TIMEOUT_MS);
         check(confirm != null, "Settings confirmation button should appear");
 
         check(confirm.performAction(AccessibilityNodeInfo.ACTION_CLICK), "Confirm should accept settings");
         MainActivity replacement = waitForReplacement(first);
         check(replacement != null, "Theme change should recreate MainActivity");
-        int expected = "深色".equals(theme) ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO;
+        int expected = wasNight ? Configuration.UI_MODE_NIGHT_NO : Configuration.UI_MODE_NIGHT_YES;
         int actual = replacement.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         check(expected == actual, "Recreated activity should apply selected theme");
 

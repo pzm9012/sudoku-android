@@ -11,6 +11,7 @@
 - 开局含唯一解与答案一致性复核；放弃当前进度前会请求确认
 - 深浅模式支持浅色、深色、跟随系统；配色可固定，Android 12 及以上还可跟随系统动态取色
 - 菜单、设置、关于跟随当前配色
+- 界面文字支持简体中文与英文，跟随系统语言切换，应用名称也随之改变
 - Eink 版：纯白背景、黑色文字，选中／提示／错误分别用单框、双框、下划线表示；横屏把数字键放在棋盘右侧，竖屏放在下方；关闭按键缩放、水波纹和窗口动画
 
 ## 变体
@@ -25,7 +26,7 @@
 
 ## 构建
 
-需要 JDK 17 与 Android SDK（`compileSdk` / `targetSdk` 37）。Gradle Wrapper 固定 9.9.1，AGP 9.3.0；AGP 9.3.0 明确要求 Gradle ≥ 9.5.0。
+需要 JDK 17 与 Android SDK（`compileSdk` / `targetSdk` 37）。Gradle Wrapper 固定 9.9.1，AGP 9.5.2。
 
 ```powershell
 # 三个变体的 Debug 包
@@ -46,7 +47,7 @@ APK 输出到 `app/build/outputs/apk/<flavor>/<buildType>/`。未配置发布签
 ## 测试与静态检查
 
 ```powershell
-# JVM 单元测试（SudokuTest、GameStateTest 共 6 条用例）
+# JVM 单元测试（SudokuTest、GameStateTest 共 8 条用例）
 .\gradlew.bat testLegacyDebugUnitTest
 
 # 静态检查
@@ -63,6 +64,12 @@ APK 输出到 `app/build/outputs/apk/<flavor>/<buildType>/`。未配置发布签
 - [Sudoku.java](app/src/main/java/com/fmyron/sudoku/Sudoku.java)：题目生成与唯一解校验
 - [Pal.java](app/src/main/java/com/fmyron/sudoku/Pal.java)、[M3Switch.java](app/src/main/java/com/fmyron/sudoku/M3Switch.java)：色板与共用开关
 - `app/src/standard`、`app/src/legacy` 的 `Chrome.java` 与 `app/src/eink/res`：各变体的菜单、弹窗和主题差异
+
+## 多语言
+
+默认资源（`values/`）是英文，简体中文放在 [values-zh/strings.xml](app/src/main/res/values-zh/strings.xml)。系统语言为中文时使用中文，其余语言回退到英文。新增语言只需新建对应的 `values-<语言>/strings.xml`，无需改代码，也无需在 `build.gradle` 里声明 `resConfigs`。
+
+界面文字全部通过资源引用（包括难度名与配色名，均为 `string-array`），Java 代码里没有可见的中文常量。新增 UI 文字时请同时补 `values/` 与 `values-zh/`，两边的键集合要保持一致，否则 lint 会报 `MissingTranslation`。
 
 ## 应用图标
 

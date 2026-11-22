@@ -6,7 +6,6 @@ import android.os.Build;
 
 /** Material 3 配色:固定色板(浅/深)或系统动态取色(Android 12+)。 */
 final class Pal {
-    static final String[] NAMES = {"靛蓝", "青蓝", "紫", "蓝", "绿", "橙"};
     // 每个色板:{浅 primary, 浅 container, 浅 onContainer, 深 primary, 深 container, 深 onContainer}
     static final int[][] SEEDS = {
         {0xFF4D67B4, 0xFFD9E0FF, 0xFF001E57, 0xFF97B1F0, 0xFF32466F, 0xFFDBE2F9}, // 默认

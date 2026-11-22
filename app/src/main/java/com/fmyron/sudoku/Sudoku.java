@@ -87,12 +87,19 @@ final class Sudoku {
 
     private static int clues(int[] p) { int n = 0; for (int v : p) if (v != 0) n++; return n; }
 
+    /**
+     * 外层最多尝试次数。每轮 = 求一个完整解 + 若干次挖空 + 独立唯一性校验。
+     * 实测 140 次生成全部在第一轮成功;设上限只是让极端运气退化成一次可上报的失败
+     * (调用方已捕获 RuntimeException),而不是让后台线程无限重试。
+     */
+    private static final int MAX_ATTEMPTS = 32;
+
     /** 返回 {题目[81], 答案[81]}。题目经独立校验确认仅有唯一解。 */
     int[][] generate(int level) {
         checkCancelled();
         int target = CLUES[level];
         int tries = level == 3 ? 40 : 8;
-        while (true) {
+        for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
             checkCancelled();
             load(new int[81]); count = 0;
             solve(true);
@@ -104,7 +111,8 @@ final class Sudoku {
                 if (n < bestN) { best = p; bestN = n; }
                 if (n <= target) break;
             }
-            // 独立校验:用全新的求解过程确认恰好 1 个解,且该解就是 sol
+            // 独立校验:用全新的求解过程确认恰好 1 个解,且该解就是 sol。
+            // 不通过就整轮重来——绝不返回一个存在多解的题目给玩家。
             if (countSolutions(best, 2) != 1) continue;
             int[] chk = best.clone();
             load(chk); count = 0; limit = 1;
@@ -112,5 +120,7 @@ final class Sudoku {
             if (!Arrays.equals(g, sol)) continue;
             return new int[][]{best, sol};
         }
+        throw new IllegalStateException(
+                "Sudoku generation did not converge after " + MAX_ATTEMPTS + " attempts");
     }
 }

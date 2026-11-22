@@ -76,7 +76,12 @@ final class Chrome {
         final PopupWindow pw = new PopupWindow(m);
         LinearLayout col = new LinearLayout(m);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(0, m.dp(8), 0, m.dp(8));
+        // eink 下菜单行背景不透明(白/黑),紧贴左右边缘铺满会把弹层背景的左右描边盖住,
+        // 只剩上下两端各 8dp 的描边露出来,看起来像左右边框消失了。
+        // 横向留出与圆角半径(12dp)等宽的内边距,行背景便不再压到描边和圆角上;
+        // 纵向维持原有 8dp,上下边框本来就可见,不做改动。
+        int padH = Pal.eink ? m.dp(12) : 0;
+        col.setPadding(padH, m.dp(8), padH, m.dp(8));
         for (int i = 0; i < items.length; i++) {
             final int k = i;
             TextView it = new TextView(m);

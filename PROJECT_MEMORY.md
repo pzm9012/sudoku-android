@@ -14,8 +14,36 @@
 4. 最低版本下探到 API 21，为窗口边距、系统栏图标和版本号读取保留旧 API 分支。随后按设备年代拆分 Standard 与 Legacy：Standard 使用系统对话框，Legacy 保留自绘外观。设置内的开关后来改成共用自绘 `M3Switch`，避免系统开关根据滑块 drawable 的内边距重算轨道导致错位。
 5. 新增面向 212 PPI、1024×758 屏幕的 Eink 版。背景和按钮为纯白，文字、图标、棋盘线及按钮边框为黑色；选中、提示、错误分别用单框、双框、下划线表示。横屏把数字和操作键放在棋盘右侧，竖屏放在棋盘下方。取消按键缩放、水波纹和窗口动画，隐藏不适用的配色设置，保留「关于」。
 6. 补齐启动图标。先用图像模型出过几版概念图（`app-icons/icon-*.png`，仅作参考，已排除在版本库外），最终选定的构图（3×3 格加对角线已知数 4/9/2）重绘为矢量自适应图标，并拆成彩色版与墨水屏版两套资源，细节见下文「应用图标」。
+7. 做了一轮代码审查并整改：删除 `onSaveInstanceState` 里从未被读回的棋局字段、存档改为 `apply()` + `onPause` 兜底、快照长度边界改为推导常量、生成器外层加重试上限、界面文字全部抽到 `strings.xml`；另修复 Eink 菜单左右描边被行背景盖住的问题。详见下文「代码审查与整改」。
+8. 增加英文支持：默认资源改为英文，简体中文移到 `values-zh`，应用名称随系统语言切换（`Sudoku` / `数独`）。`MainActivityUiTest` 原先硬编码了 12 处中文界面文字，改为按资源 ID 取值，测试不再依赖设备语言。
+
+## 多语言
+
+- 语言分层：`values/strings.xml` 是英文（默认回退），`values-zh/strings.xml` 是简体中文。系统语言为 `zh` 时取中文，其他语言一律英文。
+- 应用名称也在资源里（`app_name`），所以启动器显示名会随语言变化；三个变体共用同一份语言资源，Eink 不另做覆盖。
+- 两套文件的键集合必须一致（当前各 29 项，含 `difficulty_names`、`palette_names` 两个数组）。lint 的 `MissingTranslation` 会在缺译时报警，可作为校验手段。
+- 界面文字一律走资源引用，Java 源码中不留可见中文。难度名数组顺序须与 `Sudoku.CLUES` 对齐，加语言时也要保持 4 项。
+- `values-night/styles.xml` 只有样式、没有文字，不需要语言副本。
+- 验证方式：`aapt2 dump badging` 确认出现 `application-label` 默认英文与 `application-label-zh` 中文两条；`aapt2 dump resources` 确认每个字符串条目同时带 `()` 与 `(zh)` 两种配置；`dump strings` 可见两套文案都在资源表内。
+
+## 代码审查与整改
+
+对全部 Java 源码（约 1200 行）做过一轮审查，结论是没有崩溃或算错类缺陷，问题集中在死代码、健壮性与规范。已完成以下整改：
+
+1. **删除失效的 Bundle 状态写入**（原 `onSaveInstanceState` 同时写 `given/cur/sol/undo/notes/sel/hint/noteMode/solved/level`，但 `onCreate` 只从 SharedPreferences 恢复，全文没有任何 `getIntArray`）。现在只保留生成令牌三项：`generationLevel`、`generating`、`generationEpoch`；棋局恢复唯一来源是磁盘快照。
+2. **存档改为非阻塞**：`saveGame()` 走 `apply()`，置 `savePending`；新增 `flushGame()` 在 `onPause()` 补一次同步 `commit()`，保证进程被回收后仍能恢复。写入前经 `snapshot()` 统一编码，编码失败记录日志而不抛给 UI。
+3. **快照校验边界改为推导值**：`GameState` 新增 `UNDO_CAPACITY`、`HEADER_BYTES`、`BOARD_BYTES`、`CRC_BYTES`，`MIN_HEX`/`MAX_HEX` 由此算出（仍等于 838/2438），改格式不再静默失配；补测试锁定这两个字面值。
+4. **生成器加上限**：`generate()` 外层由 `while (true)` 改为最多 `MAX_ATTEMPTS = 32` 轮，超限抛 `IllegalStateException`（调用方原本就捕获 `RuntimeException` 并显示「生成失败，请点击新游戏重试」）。实测 140 次生成全部第一轮成功，上限只用于兜底。
+5. **界面文字全部抽到** [strings.xml](app/src/main/res/values/strings.xml)：难度与色板名改为 `string-array`，`Pal.NAMES` 已删除，`MainActivity` 改为从资源读取 `difficulty_names`；`SetTextI18n` 的 2 条 lint 已消除。带占位符的两处用 `%1$s`（`confirm_level_message`、`about_version`）。
+6. **Eink 菜单左右边框回归**：`Chrome.menu()` 的行背景不透明（白/黑），原来上下各 8dp 内边距而横向为 0，行背景铺满宽度把弹层背景的左右描边盖住，只剩上下可见。现在横向也留 12dp（与圆角半径等宽），纵向维持 8dp。
+
+审查中未采纳的一条建议值得记录：原计划给 `cur` 增加「同行/列/宫不得重复」校验，实际查证后这是**错误**的——玩家填错必然产生冲突，`cur` 冲突是合法局面；同理 `set()` 填数字不清空 `notes[i]`，已填格上残留标记也合法。因此在 `valid()` 中留下注释说明这两项不能作为拒绝条件，并补测试 `acceptsLegalPlayStateWithConflictsAndLeftoverNotes` 锁住该行为。
+
+未处理、留待单独评估的项：MainActivity 偏长（713 行，UI 构建与棋局逻辑可拆）、三套计数做取消（`generationEpoch`/`gen`/`myGenerationEpoch`，逻辑正确但可合并为令牌对象）、`M3Switch` 未做 RTL 镜像、`pick()` 每次 new `int[81]`、`BoardView` 缺无障碍描述。lint 现存 14 条：`ObsoleteSdkInt` 9 条（各变体 minSdk 分支，属预期）、`ClickableViewAccessibility` 2 条、`ViewConstructor` 1 条、`DiscouragedApi` 1 条（固定竖屏，Android 16 起会被忽略）、`DataExtractionRules` 1 条。
 
 ## 当前构建版本
+
+当前版本 `versionName = 1.0.1`、`versionCode = 2`（各变体另有 `-legacy` / `-eink` 后缀）。升版本时同时改 [app/build.gradle](app/build.gradle) 的这两个字段，`versionCode` 必须递增才能覆盖安装。
 
 | Flavor | 最低系统 | 应用 ID | 外观与差异 |
 | --- | --- | --- | --- |
@@ -49,7 +77,7 @@ Standard 和 Legacy 包名相同，不能并装；相同签名且满足版本更
 
 ## 构建与排查
 
-当前配置：`compileSdk = 37`、`targetSdk = 37`、AGP `9.3.0`、[Gradle Wrapper](gradle/wrapper/gradle-wrapper.properties) `9.9.1`、Java 源码及目标级别 17。AGP 9.3.0 曾明确拒绝 Gradle 9.3.0，报最低要求为 Gradle 9.5.0。SDK 路径按开发机配置，不应把个人绝对路径写进共享文档或版本库。
+当前配置：`compileSdk = 37`、`targetSdk = 37`、AGP `9.5.2`、[Gradle Wrapper](gradle/wrapper/gradle-wrapper.properties) `9.9.1`、Java 源码及目标级别 17。SDK 路径按开发机配置，不应把个人绝对路径写进共享文档或版本库。
 
 在 Windows 工程根目录运行：
 
@@ -70,6 +98,8 @@ $env:GRADLE_USER_HOME = (Resolve-Path .\.gradle-home).Path
 ## 验证记录与剩余风险
 
 - 历史 JVM 抽查每档 30 道题，共 120 道，均通过唯一解检查；这不证明每道极限题都能达到目标给定数，也不代表低端设备耗时已验证。
+- 代码审查整改后：8 条单元测试（`GameStateTest` 5 条、`SudokuTest` 3 条）在三个变体上全部通过，`assembleDebug`（Standard/Legacy/Eink）、`assembleStandardDebugAndroidTest`、`lintStandardDebug` 均成功。新增测试含 `acceptsLegalPlayStateWithConflictsAndLeftoverNotes` 与 `encodedLengthStaysWithinAcceptedBounds`。
+- 多语言：`clean` 后三版 Debug 构建、单元测试、`assembleStandardDebugAndroidTest`、`lintStandardDebug` 均通过，lint 未新增 `MissingTranslation`（仍 14 条）。用 `aapt2` 核对三版 APK 均为 `application-label: Sudoku` + `application-label-zh: 数独`，`locales: '--_--' 'zh'`；`values` 与 `values-zh` 键集合比对完全一致（29 项）。**英文界面未在真机上目视确认**，只做了资源层面的编译与解析验证。
 - 新增 Eink 后，三版 Debug 构建和 Lint 均通过，Eink Release 构建通过。最后一轮没有连接设备或可用 AVD；这次整理文档未重新构建。
 - 图标：三版 Debug 构建通过；用 `aapt2 dump resources` 与 `dump xmltree` 直接核对两个变体 APK 的编译产物，确认彩色版是白底 / `#E2E8FF` 内板 / `#6B82C9` 框线（2.4dp、1.6dp）/ 黑字，墨水屏版是白底 / 黑线（3dp、2dp），两版数字描边同为 0.5dp，覆盖确实生效；`ic_about_logo.xml` 在 standard / legacy / eink 三个 APK 中都已打进去。仍未在真机或模拟器上看过实际渲染。
 - 图标已知风险：外框视觉宽 58dp，半对角约 41dp，超过 66dp 安全圆的半径 33dp，圆形遮罩会切掉四角；要完全避免需把外框缩到约 47dp（画布 43%）。此外矢量里的 `A` 圆弧命令由 Android `PathParser` 解析，只做过编译级验证。

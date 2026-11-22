@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Default (unqualified) resources are English so that any locale without a
+  dedicated translation falls back to English rather than to Chinese.
+  Simplified Chinese lives in values-zh/strings.xml.
+-->
+<resources>
+    <string name="app_name">Sudoku</string>
+
+    <!-- Top bar, menu and common actions -->
+    <string name="menu">Menu</string>
+    <string name="settings">Settings</string>
+    <string name="about">About</string>
+    <string name="action_new_game">New game</string>
+    <string name="action_undo">Undo</string>
+    <string name="action_clear">Erase</string>
+    <string name="action_mark">Notes</string>
+    <string name="action_hint">Hint</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_ok">OK</string>
+
+    <!-- Difficulty; the order must match Sudoku.CLUES -->
+    <string-array name="difficulty_names">
+        <item>Easy</item>
+        <item>Medium</item>
+        <item>Hard</item>
+        <item>Extreme</item>
+    </string-array>
+
+    <string name="confirm_new_game_title">Start a new game</string>
+    <string name="confirm_new_game_message">Your current progress will be lost. Start over?</string>
+    <string name="confirm_level_title">Change difficulty</string>
+    <string name="confirm_level_message">Switching to %1$s will discard your current progress. Continue?</string>
+
+    <!-- Settings -->
+    <string name="appearance_dark_mode">Theme</string>
+    <string name="appearance_palette">Color</string>
+    <string name="label_follow_system">System</string>
+    <string name="label_light">Light</string>
+    <string name="label_dark">Dark</string>
+    <string name="dynamic_color">Use system color</string>
+    <string name="dynamic_color_requires_12">Use system color (Android 12+)</string>
+    <string-array name="palette_names">
+        <item>Indigo</item>
+        <item>Teal</item>
+        <item>Purple</item>
+        <item>Blue</item>
+        <item>Green</item>
+        <item>Orange</item>
+    </string-array>
+
+    <!-- About -->
+    <string name="about_version">Version %1$s (%2$s)</string>
+
+    <!-- Status line -->
+    <string name="status_solved">Solved!</string>
+    <string name="status_generating">Generating…</string>
+    <string name="status_generation_failed">Generation failed. Tap New game to retry.</string>
+    <string name="status_no_board">No board yet. Tap New game to start.</string>
+</resources>

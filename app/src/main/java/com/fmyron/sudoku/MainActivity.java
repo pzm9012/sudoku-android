@@ -1,32 +1,27 @@
 package com.fmyron.sudoku;
 
 import android.app.Activity;
-import android.app.Dialog;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
-import android.view.Window;
 import android.view.WindowInsetsController;
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.PopupWindow;
 import android.widget.TextView;
 
 import java.util.Random;
@@ -35,7 +30,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 public class MainActivity extends Activity {
-    private static final String[] NAMES = {"简单", "中等", "困难", "极限"};
     private static final ExecutorService GENERATOR = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "sudoku-generator");
         t.setDaemon(true);
@@ -52,10 +46,13 @@ public class MainActivity extends Activity {
     private final Random rnd = new Random();
     private int undoN = 0, level = 0, generationLevel = 0, gen = 0;
     private boolean solved = false, ready = false, noteMode = false, generating = false;
+    /** 已有改动只经 apply() 落盘待写,由 flushGame() 在离开前台时同步提交。 */
+    private boolean savePending = false;
+    private String[] names;
     private BoardView board;
     private Button markBtn, cancelGenBtn, newGameBtn;
-    private final Button[] levelBtns = new Button[4];
-    private final Button[] gameBtns = new Button[17];
+    private Button[] levelBtns;
+    private final Button[] gameBtns = new Button[17]; // 4 个难度 + 9 个数字 + 4 个操作
     private int gameBtnN;
     private TextView status;
     private Future<?> generationTask;
@@ -142,9 +139,9 @@ public class MainActivity extends Activity {
         catch (RuntimeException corrupt) { return null; }
     }
 
-    /** Persist only committed game changes, never an in-flight generation or lifecycle teardown. */
-    private void saveGame() {
-        if (!ready) return;
+    /** 当前局面的编码快照;未就绪或数据不合法时返回 null。 */
+    private String snapshot() {
+        if (!ready) return null;
         GameState state = new GameState();
         System.arraycopy(given, 0, state.given, 0, 81);
         System.arraycopy(cur, 0, state.cur, 0, 81);
@@ -153,13 +150,38 @@ public class MainActivity extends Activity {
         System.arraycopy(undo, 0, state.undo, 0, undo.length);
         state.undoN = undoN; state.level = level; state.noteMode = noteMode;
         state.sel = board.sel; state.hint = board.hint;
-        if (!getSharedPreferences("game", MODE_PRIVATE).edit().putString("snapshot", state.encode()).commit())
-            android.util.Log.e("Sudoku", "Failed to persist game");
+        try { return state.encode(); }
+        catch (IllegalArgumentException invalid) {
+            Log.e("Sudoku", "Refusing to persist an invalid game state", invalid);
+            return null;
+        }
+    }
+
+    /**
+     * 落盘一次已提交的改动。走 apply() 避免在每次落子、撤销时同步刷盘;
+     * 进程被回收前由 flushGame() 在 onPause 里补一次同步提交。
+     */
+    private void saveGame() {
+        String text = snapshot();
+        if (text == null) return;
+        savePending = true;
+        getSharedPreferences("game", MODE_PRIVATE).edit().putString("snapshot", text).apply();
+    }
+
+    /** 离开前台时把挂起的改动同步写入,保证进程被回收后仍能恢复。 */
+    private void flushGame() {
+        if (!savePending) return;
+        savePending = false;
+        String text = snapshot();
+        if (text == null) return;
+        if (!getSharedPreferences("game", MODE_PRIVATE).edit().putString("snapshot", text).commit())
+            Log.e("Sudoku", "Failed to persist game");
     }
 
     @Override protected void onCreate(Bundle s) {
         super.onCreate(s);
         d = getResources().getDisplayMetrics().density;
+        names = getResources().getStringArray(R.array.difficulty_names);
         Pal.init(this,
                 (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                         == Configuration.UI_MODE_NIGHT_YES,
@@ -170,7 +192,7 @@ public class MainActivity extends Activity {
                 && s.getInt("generationEpoch", 0) != 0
                 && s.getInt("generationEpoch", 0) == generationEpoch;
         generationLevel = s != null ? s.getInt("generationLevel", 0) : 0;
-        if (generationLevel < 0 || generationLevel >= NAMES.length) resumeGeneration = false;
+        if (generationLevel < 0 || generationLevel >= names.length) resumeGeneration = false;
         if (restored) {
             System.arraycopy(saved.given, 0, given, 0, 81);
             System.arraycopy(saved.cur, 0, cur, 0, 81);
@@ -187,21 +209,23 @@ public class MainActivity extends Activity {
         // 必须在 setContentView 之后获取,否则 DecorView 为空
         applySystemBars();
         if (resumeGeneration || !restored) startGame(resumeGeneration ? generationLevel : level);
-        else if (solved) status.setText("恭喜,完成!");
+        else if (solved) status.setText(R.string.status_solved);
     }
 
+    /**
+     * 只保存生成令牌:棋局本身在每次改动时已写入 SharedPreferences,且恢复时也从那里读,
+     * 再往 Bundle 里塞一份 both 冗余且从未被读回。
+     */
     @Override protected void onSaveInstanceState(Bundle o) {
         super.onSaveInstanceState(o);
-        o.putInt("level", level);
         o.putInt("generationLevel", generationLevel);
         o.putBoolean("generating", generating);
         if (generating) o.putInt("generationEpoch", myGenerationEpoch);
-        if (!ready) return;
-        o.putIntArray("given", given); o.putIntArray("cur", cur); o.putIntArray("sol", sol);
-        o.putIntArray("undo", undo); o.putInt("undoN", undoN);
-        o.putBoolean("solved", solved);
-        o.putInt("sel", board.sel); o.putInt("hint", board.hint);
-        o.putIntArray("notes", notes); o.putBoolean("noteMode", noteMode);
+    }
+
+    @Override protected void onPause() {
+        flushGame();
+        super.onPause();
     }
 
     @Override protected void onDestroy() {
@@ -260,18 +284,19 @@ public class MainActivity extends Activity {
         top.setGravity(Gravity.CENTER_VERTICAL);
         root.addView(top, new LinearLayout.LayoutParams(-1, dp(48)));
         TextView title = new TextView(this);
-        title.setText("数独"); title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
+        title.setText(R.string.app_name); title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
         title.setTextColor(Pal.onSurface);
         top.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        Button ng = btn("新游戏", Pal.primary, 0, Pal.onPrimary, 20, 14);
+        Button ng = btn(getString(R.string.action_new_game), Pal.primary, 0, Pal.onPrimary, 20, 14);
         newGameBtn = ng;
-        ng.setOnClickListener(v -> confirmThen("开始新游戏", "当前进度将丢失,确定重新开始吗?", () -> startGame(level)));
+        ng.setOnClickListener(v -> confirmThen(getString(R.string.confirm_new_game_title),
+                getString(R.string.confirm_new_game_message), () -> startGame(level)));
         top.addView(ng, new LinearLayout.LayoutParams(dp(88), dp(40)));
         ImageButton more = new ImageButton(this);
         more.setImageResource(R.drawable.ic_more_vert);
         more.setImageTintList(ColorStateList.valueOf(Pal.onSurface));
         more.setBackground(ripple(0, 0, 20, (Pal.onSurface & 0x00FFFFFF) | 0x33000000));
-        more.setContentDescription("菜单");
+        more.setContentDescription(getString(R.string.menu));
         pressAnim(more);
         more.setOnClickListener(v -> showMenu(v));
         LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(dp(40), dp(40));
@@ -283,13 +308,15 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, dp(40));
         sp.topMargin = dp(12); sp.bottomMargin = dp(16);
         root.addView(seg, sp);
-        for (int i = 0; i < 4; i++) {
+        levelBtns = new Button[names.length];
+        for (int i = 0; i < names.length; i++) {
             final int lv = i;
-            Button b = btn(NAMES[i], 0, 0, Pal.onSurface, 20, 14);
+            Button b = btn(names[i], 0, 0, Pal.onSurface, 20, 14);
             gameBtns[gameBtnN++] = b;
             b.setOnClickListener(v -> {
                 if (lv == level) return;
-                confirmThen("切换难度", "切换到「" + NAMES[lv] + "」将放弃当前进度,确定吗?", () -> startGame(lv));
+                confirmThen(getString(R.string.confirm_level_title),
+                        getString(R.string.confirm_level_message, names[lv]), () -> startGame(lv));
             });
             levelBtns[i] = b;
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, 1);
@@ -325,7 +352,7 @@ public class MainActivity extends Activity {
         progress.setGravity(Gravity.CENTER);
         controls.addView(progress, new LinearLayout.LayoutParams(-1, dp(sideKeys ? 32 : 36)));
         progress.addView(status, new LinearLayout.LayoutParams(0, -1, 1));
-        cancelGenBtn = btn("取消", 0, Pal.outline, Pal.primary, 18, 13);
+        cancelGenBtn = btn(getString(R.string.action_cancel), 0, Pal.outline, Pal.primary, 18, 13);
         cancelGenBtn.setOnClickListener(v -> cancelGeneration());
         progress.addView(cancelGenBtn, new LinearLayout.LayoutParams(dp(64), dp(30)));
 
@@ -347,8 +374,8 @@ public class MainActivity extends Activity {
         }
 
         LinearLayout ops = null;
-        String[] ot = {"撤销", "清除", "标记", "提示"};
-        for (int i = 0; i < 4; i++) {
+        int[] opLabels = {R.string.action_undo, R.string.action_clear, R.string.action_mark, R.string.action_hint};
+        for (int i = 0; i < opLabels.length; i++) {
             if (i == 0 || (sideKeys && i == 2)) {
                 ops = new LinearLayout(this);
                 LinearLayout.LayoutParams row = new LinearLayout.LayoutParams(-1, dp(48));
@@ -356,7 +383,7 @@ public class MainActivity extends Activity {
                 controls.addView(ops, row);
             }
             final int k = i;
-            Button b = btn(ot[i], 0, Pal.outline, Pal.primary, 24, 16);
+            Button b = btn(getString(opLabels[i]), 0, Pal.outline, Pal.primary, 24, 16);
             gameBtns[gameBtnN++] = b;
             if (i == 2) markBtn = b;
             b.setOnClickListener(v -> {
@@ -385,7 +412,7 @@ public class MainActivity extends Activity {
 
     private void refreshLevels() {
         int selectedLevel = generating ? generationLevel : level;
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < levelBtns.length; i++) {
             boolean on = i == selectedLevel;
             int tc = on ? Pal.onContainer : Pal.onSurface;
             levelBtns[i].setBackground(ripple(on ? Pal.container : 0, on ? 0 : Pal.outline, 20,
@@ -399,9 +426,10 @@ public class MainActivity extends Activity {
 
     private void showMenu(View anchor) {
         if (Pal.eink) {
-            Chrome.menu(this, anchor, new String[]{"关于"}, i -> showAbout());
+            Chrome.menu(this, anchor, new String[]{getString(R.string.about)}, i -> showAbout());
         } else {
-            Chrome.menu(this, anchor, new String[]{"设置", "关于"}, i -> { if (i == 0) showSettings(); else showAbout(); });
+            Chrome.menu(this, anchor, new String[]{getString(R.string.settings), getString(R.string.about)},
+                    i -> { if (i == 0) showSettings(); else showAbout(); });
         }
     }
 
@@ -413,14 +441,15 @@ public class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
 
-        box.addView(label("深浅模式"));
-        box.addView(Chrome.choice(this, new String[]{"跟随系统", "浅色", "深色"}, mode));
+        box.addView(label(getString(R.string.appearance_dark_mode)));
+        box.addView(Chrome.choice(this, new String[]{getString(R.string.label_follow_system),
+                getString(R.string.label_light), getString(R.string.label_dark)}, mode));
 
-        box.addView(label("配色"));
+        box.addView(label(getString(R.string.appearance_palette)));
         LinearLayout swRow = new LinearLayout(this);
         swRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView st = new TextView(this);
-        st.setText("跟随系统取色" + (Pal.dynamicSupported() ? "" : "(需 Android 12+)"));
+        st.setText(Pal.dynamicSupported() ? R.string.dynamic_color : R.string.dynamic_color_requires_12);
         st.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16); st.setTextColor(Pal.onSurface);
         M3Switch sw = new M3Switch(this);
         sw.setContentDescription(st.getText());
@@ -431,6 +460,7 @@ public class MainActivity extends Activity {
         swRow.addView(sw);
         box.addView(swRow, new LinearLayout.LayoutParams(-1, dp(56)));
 
+        final String[] paletteNames = getResources().getStringArray(R.array.palette_names);
         final LinearLayout dots = new LinearLayout(this);
         final View[] dv = new View[Pal.SEEDS.length];
         final Runnable paint = () -> {
@@ -446,7 +476,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < dv.length; i++) {
             final int k = i;
             View v = new View(this);
-            v.setContentDescription(Pal.NAMES[i]);
+            v.setContentDescription(paletteNames[i]);
             v.setOnClickListener(x -> { if (!dyn[0]) { pal[0] = k; paint.run(); } });
             pressAnim(v);
             dv[i] = v;
@@ -458,7 +488,8 @@ public class MainActivity extends Activity {
         paint.run();
         box.addView(dots, new LinearLayout.LayoutParams(-2, dp(48)));
 
-        Chrome.dialog(this, "设置", box, "取消", "确定", () -> {
+        Chrome.dialog(this, getString(R.string.settings), box,
+                getString(R.string.action_cancel), getString(R.string.action_ok), () -> {
             SharedPreferences p = prefs();
             boolean changed = p.getInt("mode", 0) != mode[0]
                     || p.getBoolean("dyn", false) != dyn[0] || p.getInt("pal", 0) != pal[0];
@@ -469,7 +500,8 @@ public class MainActivity extends Activity {
     }
 
     private void showAbout() {
-        String ver = "1.0", code = "1";
+        // 读不到包信息时显示 —,而不是硬编码一个会随版本演进而过时的数字。
+        String ver = "—", code = "—";
         try {
             android.content.pm.PackageInfo pi = getPackageManager().getPackageInfo(getPackageName(), 0);
             ver = pi.versionName;
@@ -487,13 +519,14 @@ public class MainActivity extends Activity {
         name.setText(R.string.app_name); name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
         name.setTextColor(Pal.onSurface);
         TextView v = new TextView(this);
-        v.setText("版本 " + ver + " (" + code + ")"); v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        v.setText(getString(R.string.about_version, ver, code));
+        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         v.setTextColor(Pal.onSurface);
         col.addView(name); col.addView(v);
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -2, 1);
         cp.leftMargin = dp(16);
         row.addView(col, cp);
-        Chrome.dialog(this, null, row, null, "确定", null);
+        Chrome.dialog(this, null, row, null, getString(R.string.action_ok), null);
     }
 
     private TextView label(String t) {
@@ -518,7 +551,7 @@ public class MainActivity extends Activity {
         TextView mv = new TextView(this);
         mv.setText(msg); mv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         mv.setTextColor(Pal.onSurface);
-        Chrome.dialog(this, title, mv, "取消", "确定", go);
+        Chrome.dialog(this, title, mv, getString(R.string.action_cancel), getString(R.string.action_ok), go);
     }
 
     private void startGame(int lv) {
@@ -579,13 +612,13 @@ public class MainActivity extends Activity {
     }
 
     private void showIdleGameStatus(boolean failed) {
-        if (ready) status.setText(solved ? "恭喜,完成!" : "");
-        else status.setText(failed ? "生成失败，请点击新游戏重试" : "暂无棋盘，请点击新游戏开始");
+        if (ready) status.setText(solved ? getString(R.string.status_solved) : "");
+        else status.setText(failed ? R.string.status_generation_failed : R.string.status_no_board);
     }
 
     private void refreshGenerationUi() {
         if (status == null) return;
-        if (generating) status.setText("生成中…");
+        if (generating) status.setText(R.string.status_generating);
         if (cancelGenBtn != null) cancelGenBtn.setVisibility(generating ? View.VISIBLE : View.GONE);
         if (newGameBtn != null) newGameBtn.setEnabled(!generating);
         for (Button b : levelBtns) if (b != null) b.setEnabled(!generating);
@@ -603,7 +636,7 @@ public class MainActivity extends Activity {
     private void checkSolved() {
         for (int k = 0; k < 81; k++) if (cur[k] != sol[k]) { solved = false; status.setText(""); return; }
         solved = true;
-        status.setText("恭喜,完成!");
+        status.setText(R.string.status_solved);
     }
 
     private void push(int e) {

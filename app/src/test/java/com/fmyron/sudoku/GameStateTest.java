@@ -60,4 +60,29 @@ public class GameStateTest {
         s = sample(); s.cur[0] = 0;
         try { s.encode(); fail("changed clue accepted"); } catch (IllegalArgumentException expected) { }
     }
+
+    /**
+     * 玩家填错时同一单元出现重复数字是正常对局,残留在已填格上的标记同样是正常状态
+     * (填数字只是遮住标记,清空后标记会回来)。快照校验不能把这两种局面判为损坏。
+     */
+    @Test public void acceptsLegalPlayStateWithConflictsAndLeftoverNotes() {
+        GameState s = sample();
+        // cur[1]、cur[2] 在 sample() 里都是空格(非给定数),填成同一个 9 即同行冲突。
+        s.cur[1] = 9;
+        s.cur[2] = 9;
+        s.notes[1] = 4;                     // 已填格上仍保留标记
+        assertNotNull("conflicting play state must round-trip", GameState.decode(s.encode()));
+    }
+
+    @Test public void encodedLengthStaysWithinAcceptedBounds() {
+        GameState empty = sample();
+        empty.undoN = 0;
+        assertEquals("smallest legal snapshot", 838, empty.encode().length());
+
+        GameState full = sample();
+        for (int i = 0; i < full.undo.length; i++) full.undo[i] = 100000 + 512; // 指向空格 1
+        full.undoN = full.undo.length;
+        assertEquals("largest legal snapshot", 2438, full.encode().length());
+        assertNotNull(GameState.decode(full.encode()));
+    }
 }
