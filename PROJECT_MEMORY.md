@@ -93,11 +93,13 @@ APK 按变体和构建类型输出到 `app/build/outputs/apk/<flavor>/<buildType
 
 ### GitHub Actions 手动出包
 
-[build-apk.yml](.github/workflows/build-apk.yml) 只有 `workflow_dispatch`，入参是变体（`all`/`standard`/`legacy`/`eink`）与构建类型（`both`/`debug`/`release`）。选完之后脚本拼出 `assemble<Flavor><Type>` 任务列表，一次 Gradle 调用构建全部目标；产物从 `app/build/outputs/apk/*/*/*.apk` 收进 `dist/` 并改名为 `sudoku-<flavor>-<type>-v<version>[-unsigned|-signed].apk`，再上传 artifact（14 天，名称带版本与 run number）。
+[build-apk.yml](.github/workflows/build-apk.yml) 只有 `workflow_dispatch`，入参是变体（`all`/`standard`/`legacy`/`eink`）与构建类型（`both`/`debug`/`release`）。选完之后脚本拼出 `assemble<Flavor><Type>` 任务列表，一次 Gradle 调用构建全部目标；产物从 `app/build/outputs/apk/*/*/*.apk` 收进 `dist/` 并改名为 `sudoku-v<version>-<flavor>-<type>[-unsigned|-signed].apk`。
 
-- 版本号：`Resolve build info` 步骤用 `sed` 从 [app/build.gradle](app/build.gradle) 取 `defaultConfig.versionName`（只匹配 `versionName =`，不会误取 `versionNameSuffix`），供 artifact 命名使用；单个 APK 的文件名则读同目录的 `output-metadata.json`（`jq -r '.elements[0].versionName'`），拿不到才回退默认版本。`legacy`/`eink` 的 `versionName` 带 `-legacy`/`-eink` 后缀，文件名里 flavor 已体现，故命名时剥掉该后缀，三者都显示 `-v1.0.1`。
+- 上传：每个 APK 单独一个 artifact（14 天），artifact 名与 APK 同名去 `.apk`，下载即「一个 zip 装一个安装包」。`upload-artifact` 是 action 不能在 shell 里循环调用，所以 `Resolve APK names` 步骤按 `dist/` 实际内容算出 `standard_debug` … `eink_release` 六个输出，再由 6 个带 `if: steps.names.outputs.X != ''` 的上传步骤各传一个；`dist/` 为空则步骤直接报错退出。
+- 版本号：`Resolve build info` 步骤用 `sed` 从 [app/build.gradle](app/build.gradle) 取 `defaultConfig.versionName`（只匹配 `versionName =`，不会误取 `versionNameSuffix`），供命名兜底使用；单个 APK 的文件名则读同目录的 `output-metadata.json`（`jq -r '.elements[0].versionName'`），拿不到才回退默认版本。`legacy`/`eink` 的 `versionName` 带 `-legacy`/`-eink` 后缀，文件名里 flavor 已体现，故命名时剥掉该后缀，三者都显示 `-v1.0.1`。
 - 签名：仓库 secrets 里配 `KEYSTORE_BASE64`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD` 四项齐全时，用最新 `build-tools` 的 `apksigner` 给 release 的 unsigned 产物签名，生成 `-signed.apk` 并删掉未签名那份；缺任一项只告警，保留 unsigned。keystore 落在 `$RUNNER_TEMP` 并在 `always()` 步骤里删除。
-  - **坑**：版本号插到 `-unsigned` 之前后，待签名的 glob 不能再用 `*-release-unsigned.apk`（匹配不到），现为 `*-release-*-unsigned.apk`。改命名规则时同步检查这里。
+  - **坑**：待签名的 glob 必须在改命名规则时同步检查。版本号夹在中间那版要用 `*-release-*-unsigned.apk`；现在版本号在最前，回到 `*-release-unsigned.apk`。glob 匹配不到时不会报错，会「没有待签名的 APK」静默跳过。
+  - **坑**：`Resolve APK names` 必须放在签名步骤之后，否则拿到的是 unsigned 名字。
 - Action 版本：`actions/checkout@v7`、`actions/setup-java@v6`、`actions/upload-artifact@v7`，均为 node24 运行时，用于消除 Node.js 20 弃用警告（旧版 checkout v4 / setup-java v4 / upload-artifact v4 都是 node20）。v7/v6 都是 ESM 重写版，输入参数与用法未变；`setup-java` v6 需要 `distribution: temurin` 这类新式发行版名，且默认不再注册 Java problem matcher。
 - SDK：`ubuntu-latest` 自带 SDK，工作流先 `sdkmanager --licenses` 并尝试补装 `platforms;android-37`，缺失的 build-tools 交给 AGP 自动下载。
 - 不跑单元测试与 lint，只出包；不写 `$GITHUB_STEP_SUMMARY`（原来的汇总表已移除）；R8 的 `mapping.txt` 单独作为 artifact 留档。
@@ -124,4 +126,4 @@ $env:GRADLE_USER_HOME = (Resolve-Path .\.gradle-home).Path
 - 图标已知风险：外框视觉宽 58dp，半对角约 41dp，超过 66dp 安全圆的半径 33dp，圆形遮罩会切掉四角；要完全避免需把外框缩到约 47dp（画布 43%）。此外矢量里的 `A` 圆弧命令由 Android `PathParser` 解析，只做过编译级验证。
 - 优先补测 Android 5.x 安装与启动、32 位 ARM 设备、Android 17 的系统栏及窗口边距、Standard/Legacy 的设置换色与状态恢复。Eink 需在目标真机分别检查横竖屏、数字键和弹窗是否完整、标记小字可读性，以及连续操作时的残影；像素尺寸估算不能代替真机验证。
 - 「填对自动清标记」这次没有在带 JDK/SDK 的环境里编译（当前机器无 JDK、无 Android SDK），只有代码走查与一次逻辑仿真：按 Java 代码等价移植到脚本，随机 2 万次「落子／改标记／清除 + 单步撤销」，校验撤销后 `cur` 与 `notes` 与操作前完全一致、撤销条目始终合法；另用极小撤销容量（9）跑 2 万次，确认裁剪历史时不会越界或留下非法条目。`GameStateTest` 新增 `acceptsGroupedUndoMarker`（分组标记可往返、条目数超容量被拒），但**均未实际运行**。
-- `build-apk.yml` 也没在 GitHub 上跑过。本地只做了三件事：用 YAML 解析器确认结构（触发方式、两个 choice 入参、10 个步骤与 `if` 条件）；把「任务名生成」「产物收集改名」「空目录判定」三段 shell 抽出来在本机 bash 里跑过（`all/both` 展开为 6 个任务、`nullglob` 下空数组不触发 `set -e` 退出）；签名步骤只按 `apksigner` 文档写了参数，未用真实 keystore 验证。改名加版本号时本轮仿真抓到一处回归——签名 glob `*-release-unsigned.apk` 匹配不到 `…-release-v1.0.1-unsigned.apk`，会静默跳过签名，已改为 `*-release-*-unsigned.apk` 并复验（unsigned 2 命中、debug 产物不误判）。
+- `build-apk.yml` 也没在 GitHub 上跑过。本地只做了这些：用 YAML 解析器确认结构（触发方式、两个 choice 入参、16 个步骤与 `if` 条件、7 处 `upload-artifact`）；把「任务名生成」「产物收集改名」「APK 名解析」「空目录判定」四段 shell 抽出来在本机 bash 里跑过（`all/both` 展开为 6 个任务、6 个 APK 全部映射到正确组合、debug / release / 已签名 / 空目录四种场景符合预期、`nullglob` 下空数组不触发 `set -e` 退出）；签名步骤只按 `apksigner` 文档写了参数，未用真实 keystore 验证。改名加版本号那轮仿真抓到一处回归——签名 glob 会匹配不到而不报错、静默跳过签名，说明改命名规则后必须同步核对 glob；本轮把版本号移到最前，glob 改回 `*-release-unsigned.apk` 并复验（release 命中 3 个、debug 产物不被误判）。

@@ -49,9 +49,11 @@ APK 输出到 `app/build/outputs/apk/<flavor>/<buildType>/`。未配置发布签
 
 [.github/workflows/build-apk.yml](.github/workflows/build-apk.yml) 只能手动触发（`workflow_dispatch`）：在仓库的 Actions 页面选 *Build APK* → *Run workflow*，再选变体（`all` / `standard` / `legacy` / `eink`）和构建类型（`both` / `debug` / `release`）。跑完在本次运行的 Artifacts 里下载，保留 14 天。
 
-产物名带版本号：`sudoku-<flavor>-<type>-v<version>.apk`（如 `sudoku-standard-debug-v1.0.1.apk`）。版本号取自该变体构建时生成的 `output-metadata.json`，所以 `legacy` / `eink` 也准确；artifact 本身命名成 `sudoku-<flavor>-<type>-v<version>-<run_number>`。
+每个 APK 单独作为一个 artifact，artifact 名与 APK 同名（去掉 `.apk`），下载得到的就是一个只含该安装包的 zip。
 
-Release 默认无签名，产物带 `-unsigned` 后缀（`…-v1.0.1-unsigned.apk`）、不能直接安装。在仓库 Secrets 里配好下面四项后，工作流会用 `apksigner` 签名并改名为 `-signed.apk`，同时把 R8 的 `mapping.txt` 单独存档：
+产物名格式为 `sudoku-v<version>-<flavor>-<type>.apk`（如 `sudoku-v1.0.1-standard-release.apk`）。版本号取自该变体构建时生成的 `output-metadata.json`，所以 `legacy` / `eink` 的 `1.0.1-legacy` 之类后缀会被剥掉，三个变体统一显示主版本号。
+
+Release 默认无签名，产物带 `-unsigned` 后缀（`sudoku-v1.0.1-standard-release-unsigned.apk`）、不能直接安装。在仓库 Secrets 里配好下面四项后，工作流会用 `apksigner` 签名并改名为 `-signed.apk`，同时把 R8 的 `mapping.txt` 单独存档：
 
 | Secret | 内容 |
 | --- | --- |

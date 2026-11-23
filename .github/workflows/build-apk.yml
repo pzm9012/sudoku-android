@@ -101,7 +101,7 @@ jobs:
       # APK 落在 app/build/outputs/apk/<flavor>/<buildType>/，同目录的 output-metadata.json
       # 记录了这个变体真实的 versionName（legacy / eink 带后缀），按它命名最准；
       # 读不到就退回 build.gradle 里的默认版本号。产物统一改名为
-      # sudoku-<flavor>-<type>-v<version>.apk 收进 dist/。
+      # sudoku-v<version>-<flavor>-<type>.apk 收进 dist/。
       - name: Collect APKs
         env:
           BASE_VERSION: ${{ steps.tasks.outputs.version }}
@@ -126,7 +126,7 @@ jobs:
             suffix="-${flavor}"
             version="${version%"$suffix"}"
 
-            name="sudoku-${flavor}-${type}-v${version}"
+            name="sudoku-v${version}-${flavor}-${type}"
             case "$f" in
               *-unsigned.apk) name="${name}-unsigned" ;;
               *-signed.apk)   name="${name}-signed" ;;
@@ -146,9 +146,8 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           shopt -s nullglob
-          # 文件名形如 sudoku-<flavor>-release-v<version>-unsigned.apk，版本号夹在中间，
-          # 不能按 *-release-unsigned.apk 匹配。
-          unsigned=(dist/*-release-*-unsigned.apk)
+          # 文件名形如 sudoku-v<version>-<flavor>-release-unsigned.apk
+          unsigned=(dist/*-release-unsigned.apk)
           if [ ${#unsigned[@]} -eq 0 ]; then
             echo "没有待签名的 release APK"
             exit 0
@@ -183,11 +182,86 @@ jobs:
         if: always()
         run: rm -f "$RUNNER_TEMP/release.jks"
 
-      - name: Upload APKs
+      # 每个 APK 单独作为一个 artifact 上传，artifact 名与 APK 同名（去掉 .apk），
+      # 下载下来就是一个同名 zip 里放一个同名 APK。上游的 Dist 目录里可能有
+      # 0–6 个文件（取决于变体 / 构建类型 / 是否签名），所以先按 dist/ 实际内容
+      # 算出每个组合对应的文件名，再用 6 个带 if 的上传步骤各传一个 —— 
+      # upload-artifact 是 action，无法在 shell 里循环调用。
+      - name: Resolve APK names
+        id: names
+        run: |
+          shopt -s nullglob
+          found=0
+          for f in dist/*.apk; do
+            base="$(basename "$f" .apk)"
+            for flavor in standard legacy eink; do
+              for type in debug release; do
+                case "$base" in
+                  "sudoku-v"*"-${flavor}-${type}"|"sudoku-v"*"-${flavor}-${type}-signed"|"sudoku-v"*"-${flavor}-${type}-unsigned")
+                    printf '%s=%s\n' "${flavor}_${type}" "$base" >> "$GITHUB_OUTPUT"
+                    echo "${flavor}_${type} -> ${base}.apk"
+                    found=$((found + 1))
+                    ;;
+                esac
+              done
+            done
+          done
+          if [ "$found" -eq 0 ]; then
+            echo "::error::dist/ 里没有 APK，无法上传"
+            exit 1
+          fi
+
+      - name: Upload standard debug
+        if: ${{ steps.names.outputs.standard_debug != '' }}
         uses: actions/upload-artifact@v7
         with:
-          name: sudoku-${{ inputs.flavor }}-${{ inputs.build_type }}-v${{ steps.tasks.outputs.version }}-${{ github.run_number }}
-          path: dist/*.apk
+          name: ${{ steps.names.outputs.standard_debug }}
+          path: dist/${{ steps.names.outputs.standard_debug }}.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload standard release
+        if: ${{ steps.names.outputs.standard_release != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.names.outputs.standard_release }}
+          path: dist/${{ steps.names.outputs.standard_release }}.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload legacy debug
+        if: ${{ steps.names.outputs.legacy_debug != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.names.outputs.legacy_debug }}
+          path: dist/${{ steps.names.outputs.legacy_debug }}.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload legacy release
+        if: ${{ steps.names.outputs.legacy_release != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.names.outputs.legacy_release }}
+          path: dist/${{ steps.names.outputs.legacy_release }}.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload eink debug
+        if: ${{ steps.names.outputs.eink_debug != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.names.outputs.eink_debug }}
+          path: dist/${{ steps.names.outputs.eink_debug }}.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload eink release
+        if: ${{ steps.names.outputs.eink_release != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.names.outputs.eink_release }}
+          path: dist/${{ steps.names.outputs.eink_release }}.apk
           if-no-files-found: error
           retention-days: 14
 
