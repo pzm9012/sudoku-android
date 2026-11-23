@@ -1,0 +1,202 @@
+name: Build APK
+
+# 只允许手动触发。三个变体（standard / legacy / eink）各自有 debug 与 release，
+# release 未配置签名时产出 unsigned APK；配置下面列出的 secrets 后会额外签名。
+on:
+  workflow_dispatch:
+    inputs:
+      flavor:
+        description: '变体'
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - standard
+          - legacy
+          - eink
+      build_type:
+        description: '构建类型'
+        required: true
+        default: both
+        type: choice
+        options:
+          - both
+          - debug
+          - release
+
+permissions:
+  contents: read
+
+concurrency:
+  group: apk-${{ github.ref }}-${{ inputs.flavor }}-${{ inputs.build_type }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: ${{ inputs.flavor }} · ${{ inputs.build_type }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      # 跑在 GitHub 托管的 ubuntu 镜像上，SDK 已预装；接手 license 后 AGP 会自行补装缺失的
+      # platform / build-tools（compileSdk 37 不一定在镜像里）。
+      - name: Accept Android SDK licenses
+        run: |
+          sdkmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$sdkmanager" ]; then
+            yes | "$sdkmanager" --licenses > /dev/null 2>&1 || true
+            "$sdkmanager" --install "platforms;android-37" > /dev/null 2>&1 || \
+              echo "::warning::platforms;android-37 未能预装，交给 AGP 自动下载"
+          else
+            echo "::warning::找不到 sdkmanager，跳过 license 接受步骤"
+          fi
+
+      # 一次得出两份信息：要跑的 Gradle 任务列表，以及 defaultConfig 里的版本号
+      # （用于 artifact 命名；APK 自己的版本号取各变体的 output-metadata.json）。
+      - name: Resolve build info
+        id: tasks
+        env:
+          FLAVOR: ${{ inputs.flavor }}
+          BUILD_TYPE: ${{ inputs.build_type }}
+        run: |
+          flavors="standard legacy eink"
+          if [ "$FLAVOR" != "all" ]; then flavors="$FLAVOR"; fi
+          tasks=""
+          for f in $flavors; do
+            cap="$(echo "${f:0:1}" | tr '[:lower:]' '[:upper:]')${f:1}"
+            case "$BUILD_TYPE" in
+              debug)   tasks="$tasks assemble${cap}Debug" ;;
+              release) tasks="$tasks assemble${cap}Release" ;;
+              *)       tasks="$tasks assemble${cap}Debug assemble${cap}Release" ;;
+            esac
+          done
+          echo "list=$tasks" >> "$GITHUB_OUTPUT"
+
+          version="$(sed -n "s/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*['\"]\([^'\"]*\)['\"].*/\1/p" app/build.gradle | head -1)"
+          if [ -z "$version" ]; then
+            version="unknown"
+            echo "::warning::没能从 app/build.gradle 读到 versionName"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "构建任务：$tasks（版本 $version）"
+
+      - name: Assemble
+        env:
+          TASKS: ${{ steps.tasks.outputs.list }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace $TASKS
+
+      # APK 落在 app/build/outputs/apk/<flavor>/<buildType>/，同目录的 output-metadata.json
+      # 记录了这个变体真实的 versionName（legacy / eink 带后缀），按它命名最准；
+      # 读不到就退回 build.gradle 里的默认版本号。产物统一改名为
+      # sudoku-<flavor>-<type>-v<version>.apk 收进 dist/。
+      - name: Collect APKs
+        env:
+          BASE_VERSION: ${{ steps.tasks.outputs.version }}
+        run: |
+          shopt -s nullglob
+          mkdir -p dist
+          for f in app/build/outputs/apk/*/*/*.apk; do
+            rel="${f#app/build/outputs/apk/}"
+            flavor="${rel%%/*}"
+            rest="${rel#*/}"
+            type="${rest%%/*}"
+
+            meta="app/build/outputs/apk/${flavor}/${type}/output-metadata.json"
+            version=""
+            if [ -f "$meta" ]; then
+              # 结尾的 || true 是必要的：set -e 下赋值语句会继承命令替换的退出码，
+              # jq 缺失或 JSON 解析失败会直接终止整个步骤。
+              version="$(jq -r '.elements[0].versionName // empty' "$meta" 2>/dev/null || true)"
+            fi
+            [ -n "$version" ] || version="$BASE_VERSION"
+            # 变体后缀（-legacy / -eink）与文件名里的 flavor 重复，去掉
+            suffix="-${flavor}"
+            version="${version%"$suffix"}"
+
+            name="sudoku-${flavor}-${type}-v${version}"
+            case "$f" in
+              *-unsigned.apk) name="${name}-unsigned" ;;
+              *-signed.apk)   name="${name}-signed" ;;
+            esac
+            cp "$f" "dist/${name}.apk"
+          done
+          ls -l dist
+
+      # 需要四个 secrets：KEYSTORE_BASE64（keystore 的 base64）、KEYSTORE_PASSWORD、
+      # KEY_ALIAS、KEY_PASSWORD。缺任意一项都跳过，保留 unsigned 产物。
+      - name: Sign release APKs
+        if: ${{ inputs.build_type != 'debug' }}
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          shopt -s nullglob
+          # 文件名形如 sudoku-<flavor>-release-v<version>-unsigned.apk，版本号夹在中间，
+          # 不能按 *-release-unsigned.apk 匹配。
+          unsigned=(dist/*-release-*-unsigned.apk)
+          if [ ${#unsigned[@]} -eq 0 ]; then
+            echo "没有待签名的 release APK"
+            exit 0
+          fi
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASSWORD" ]; then
+            echo "::warning::未配置签名 secrets，release 只有 unsigned APK，无法直接安装"
+            exit 0
+          fi
+
+          build_tools="$(ls -d "$ANDROID_SDK_ROOT"/build-tools/*/ 2>/dev/null | sort -V | tail -1)"
+          if [ -z "$build_tools" ]; then
+            echo "::error::找不到 build-tools，无法签名"
+            exit 1
+          fi
+
+          keystore="$RUNNER_TEMP/release.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keystore"
+
+          for f in "${unsigned[@]}"; do
+            out="${f%-unsigned.apk}-signed.apk"
+            "${build_tools}apksigner" sign \
+              --ks "$keystore" \
+              --ks-pass env:KEYSTORE_PASSWORD \
+              --ks-key-alias "$KEY_ALIAS" \
+              --key-pass env:KEY_PASSWORD \
+              --out "$out" "$f"
+            "${build_tools}apksigner" verify --print-certs "$out" | head -4
+            rm -f "$f"
+          done
+
+      - name: Remove keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v7
+        with:
+          name: sudoku-${{ inputs.flavor }}-${{ inputs.build_type }}-v${{ steps.tasks.outputs.version }}-${{ github.run_number }}
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      # R8 的 mapping.txt 用于还原线上崩溃栈，跟 release 产物一起留档。
+      - name: Upload R8 mapping
+        if: ${{ inputs.build_type != 'debug' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: sudoku-mapping-${{ github.run_number }}
+          path: app/build/outputs/mapping/**/mapping.txt
+          if-no-files-found: ignore
+          retention-days: 14
