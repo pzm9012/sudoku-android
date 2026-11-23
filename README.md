@@ -72,7 +72,18 @@ Release 默认无签名，产物带 `-unsigned` 后缀（`sudoku-v1.0.1-standard
 .\gradlew.bat lintLegacyDebug
 ```
 
-`app/src/androidTest` 下还有一条 `MainActivityUiTest`，需要连接设备或 AVD 才能运行。
+`app/src/androidTest` 下还有一条 `MainActivityUiTest`，需要连接设备或 AVD 才能运行。这个测试直接继承平台 `Instrumentation`，没有引入 androidx.test，所以 Gradle 的 `connected*AndroidTest` 任务不一定能接管，也可以手动跑：
+
+```powershell
+# 测试包与被测包必须同一签名,否则 am instrument 会报 signature matching 失败
+.\gradlew.bat assembleStandardDebugAndroidTest
+adb install -r -t app\build\outputs\apk\androidTest\standard\debug\app-standard-debug-androidTest.apk
+
+# runner 用测试类自己的类名,不是 android.app.Instrumentation
+adb shell am instrument -w com.fmyron.sudoku.test/com.fmyron.sudoku.MainActivityUiTest
+```
+
+跑之前先让屏幕保持常亮（`adb shell svc power stayon true`）。熄屏后界面焦点会转到通知栏，测试会卡在 `waitForIdleSync()` 上。小米/HyperOS 设备若报 `INSTALL_FAILED_USER_RESTRICTED`，把 APK 推到 `/data/local/tmp` 再 `pm install` 可绕过安装确认界面。更多踩坑记录见 [PROJECT_MEMORY.md](PROJECT_MEMORY.md) 的「真机调试踩到的问题」。
 
 ## 代码结构
 
@@ -102,7 +113,8 @@ Release 默认无签名，产物带 `-unsigned` 后缀（`sudoku-v1.0.1-standard
 
 ## 已知限制
 
-- 尚未在真机上做完整验证：Android 5.x 安装启动、32 位 ARM 设备、Android 17 的系统栏与窗口边距、Eink 的实际残影表现都还待测
+- 真机验证只覆盖了 `standard` 变体在 Android 17（API 37，arm64）深色模式下的一次完整走查；Android 5.x、32 位 ARM、浅色模式、`legacy` 与 `eink` 变体均未在真机上看过
+- Eink 的实际残影表现待测
 - 极限难度的给定数目标为 24，有限次重试下仍可能达不到；给定数不等于解题技巧难度
 - 图标外框在圆形遮罩下会被切掉四角（外框半对角约 41dp，超出 66dp 安全圆的半径）
 - 固定屏幕方向在 Android 16 起会被系统忽略
