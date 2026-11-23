@@ -2,6 +2,7 @@ name: Build APK
 
 # 只允许手动触发。三个变体（standard / legacy / eink）各自有 debug 与 release，
 # release 未配置签名时产出 unsigned APK；配置下面列出的 secrets 后会额外签名。
+# 勾选 publish_release 时再把签名产物发到 GitHub Release（tag 默认 v<version>）。
 on:
   workflow_dispatch:
     inputs:
@@ -24,9 +25,21 @@ on:
           - both
           - debug
           - release
+      publish_release:
+        description: '发布到 GitHub Release（需 build_type 含 release）'
+        required: true
+        default: false
+        type: boolean
+      release_tag:
+        description: 'Release 的 tag，留空则用 v<version>'
+        required: false
+        default: ''
+        type: string
 
+# 发布步骤要写 Release 与 tag，所以需要 contents: write。本工作流只有 workflow_dispatch，
+# 不接受 push / PR 触发，这个权限的暴露面仅限手动运行。
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: apk-${{ github.ref }}-${{ inputs.flavor }}-${{ inputs.build_type }}
@@ -69,7 +82,14 @@ jobs:
         env:
           FLAVOR: ${{ inputs.flavor }}
           BUILD_TYPE: ${{ inputs.build_type }}
+          PUBLISH_RELEASE: ${{ inputs.publish_release }}
         run: |
+          # 只出 debug 却要求发布，没有任何东西可发，直接失败而不是静默跳过。
+          if [ "$PUBLISH_RELEASE" = "true" ] && [ "$BUILD_TYPE" = "debug" ]; then
+            echo "::error::publish_release 需要构建 release，build_type 不能是 debug"
+            exit 1
+          fi
+
           flavors="standard legacy eink"
           if [ "$FLAVOR" != "all" ]; then flavors="$FLAVOR"; fi
           tasks=""
@@ -127,9 +147,10 @@ jobs:
             version="${version%"$suffix"}"
 
             name="sudoku-v${version}-${flavor}-${type}"
+            # 命名约定：签名包不带后缀，只有未签名的 release 才带 -unsigned
+            # （签名步骤成功后会把 -unsigned 去掉）。
             case "$f" in
               *-unsigned.apk) name="${name}-unsigned" ;;
-              *-signed.apk)   name="${name}-signed" ;;
             esac
             cp "$f" "dist/${name}.apk"
           done
@@ -167,7 +188,9 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$keystore"
 
           for f in "${unsigned[@]}"; do
-            out="${f%-unsigned.apk}-signed.apk"
+            # 签好后去掉 -unsigned，产物名回到 sudoku-v<version>-<flavor>-release.apk，
+            # 即「有签名就是正常包名，未签名才需要后缀标记」。
+            out="${f%-unsigned.apk}.apk"
             "${build_tools}apksigner" sign \
               --ks "$keystore" \
               --ks-pass env:KEYSTORE_PASSWORD \
@@ -197,7 +220,7 @@ jobs:
             for flavor in standard legacy eink; do
               for type in debug release; do
                 case "$base" in
-                  "sudoku-v"*"-${flavor}-${type}"|"sudoku-v"*"-${flavor}-${type}-signed"|"sudoku-v"*"-${flavor}-${type}-unsigned")
+                  "sudoku-v"*"-${flavor}-${type}"|"sudoku-v"*"-${flavor}-${type}-unsigned")
                     printf '%s=%s\n' "${flavor}_${type}" "$base" >> "$GITHUB_OUTPUT"
                     echo "${flavor}_${type} -> ${base}.apk"
                     found=$((found + 1))
@@ -274,3 +297,47 @@ jobs:
           path: app/build/outputs/mapping/**/mapping.txt
           if-no-files-found: ignore
           retention-days: 14
+
+      # publish_release=true 时把已签名的 release APK 发到 GitHub Release（artifact 只留 14 天，
+      # Release 是长期归档）。只挂 APK：R8 的 mapping 仍只留在 artifact 里，不进 Release。
+      # tag 默认 v<version>，也可由 release_tag 指定。
+      # 三种情况分别处理：同名 Release 已存在则覆盖资产（重跑不失败）；tag 已在远端但没有
+      # Release 就复用该 tag（不能带 --target，否则 gh 会试图移动 tag）；两者都没有才用
+      # --target 把 tag 固化在本次构建的提交上。
+      - name: Publish GitHub Release
+        if: ${{ inputs.publish_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_INPUT: ${{ inputs.release_tag }}
+          BASE_VERSION: ${{ steps.tasks.outputs.version }}
+          FLAVOR: ${{ inputs.flavor }}
+        run: |
+          shopt -s nullglob
+          # 已签名的 release 包现在不带后缀，未签名的是 *-release-unsigned.apk，
+          # 因此 *-release.apk 天然只匹配到签名包。
+          apks=(dist/*-release.apk)
+          if [ ${#apks[@]} -eq 0 ]; then
+            echo "::error::dist/ 里没有已签名的 release APK。发布前请先配好 KEYSTORE_* 四项 secrets。"
+            exit 1
+          fi
+
+          tag="$TAG_INPUT"
+          if [ -z "$tag" ]; then tag="v${BASE_VERSION}"; fi
+
+          note="由 GitHub Actions 构建（提交 ${GITHUB_SHA:0:7}，变体 ${FLAVOR}）。"
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release $tag 已存在，覆盖上传资产"
+            gh release upload "$tag" "${apks[@]}" --clobber
+          elif git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+            echo "tag $tag 已存在，复用它创建 Release"
+            gh release create "$tag" "${apks[@]}" \
+              --title "$tag" --generate-notes --notes "$note"
+          else
+            gh release create "$tag" "${apks[@]}" --target "$GITHUB_SHA" \
+              --title "$tag" --generate-notes --notes "$note" \
+              || gh release upload "$tag" "${apks[@]}" --clobber
+          fi
+
+          gh release view "$tag" --json tagName,url,assets \
+            --jq '"发布：\(.tagName) \(.url)", (.assets[] | "  - \(.name)  \(.size) 字节")'

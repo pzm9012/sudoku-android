@@ -65,15 +65,15 @@ Release 默认无签名，产物带 `-unsigned` 后缀（`sudoku-v1.0.2-standard
 
 ### 可选：发布到 GitHub Release
 
-勾选 `publish_release`（`build_type` 需含 `release`）后，工作流会额外建一个 GitHub Release，把签名后的 APK 和 R8 的 `mapping.txt` 挂成资产：
+勾选 `publish_release`（`build_type` 需含 `release`）后，工作流会额外建一个 GitHub Release，把签名后的 APK 挂成资产（只发 APK；R8 的 `mapping.txt` 不进 Release，仍只作为 artifact 保留 14 天）：
 
 - tag 默认 `v<version>`（取 `defaultConfig.versionName`），也可以在 `release_tag` 里指定；
 - 同名 Release 已存在时覆盖上传资产，重跑不会失败；tag 已在远端但还没有 Release 时复用该 tag，不会移动它；
 - `dist/` 里没有已签名的 `*-release.apk`（此时只剩 `*-release-unsigned.apk`）时该步骤直接报错，不会发一个只含 unsigned 包的 Release —— 这也是「忘了配签名 secrets」的兜底告警；
 - `publish_release` 与 `build_type=debug` 的组合会在构建前的 `Resolve build info` 步骤报错退出，避免跑完却没有 Release；
-- 多份 `mapping.txt` 会按变体目录改名成 `mapping-<variant>.txt` 再挂，避免同名资产冲突。
+- 资产里只有 `sudoku-v<version>-<flavor>-release.apk`，不含 mapping、unsigned 包或其他中间物。
 
-Release 是长期归档，适合发版（artifact 只保留 14 天）。`mapping.txt` 含混淆前的类名与方法名，仓库若转为公开需先删掉这份资产。同一 tag 分多次发布（如先 `standard` 后 `eink`）建议串行，并发时可能有一方创建失败，重跑即可。
+Release 是长期归档，适合发版（artifact 只保留 14 天）。同一 tag 分多次发布（如先 `standard` 后 `eink`）建议串行，并发时可能有一方创建失败，重跑即可。
 
 ## 测试与静态检查
 

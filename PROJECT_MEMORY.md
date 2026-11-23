@@ -108,7 +108,7 @@ APK 按变体和构建类型输出到 `app/build/outputs/apk/<flavor>/<buildType
   - tag 已在远端但没有 Release → `gh release create` **不带** `--target`（带了 gh 会试图移动 tag），先用 `git ls-remote --exit-code --tags origin refs/tags/<tag>` 判断；
   - 两者都不存在 → 带 `--target $GITHUB_SHA`，把 tag 固化在本次构建的提交上。
   - `--generate-notes` 与 `--notes` 可以同时用，官方文档明确 `--notes` 会前置到自动生成的说明之前。
-  - **坑**：`all` 变体下 `app/build/outputs/mapping/*/mapping.txt` 是三份同名文件，直接当资产挂会撞名，需先 `cp` 成 `dist/mapping-<variant>.txt`（variant 取父目录名，如 `standardRelease`）。
+  - **取舍**：Release 只挂 APK；`app/build/outputs/mapping/*/mapping.txt` 仍只作为 artifact 保留 14 天。早期实现曾把 mapping 一起挂到 Release，但三个变体的文件同名会撞名（需按父目录改名 `mapping-<variant>.txt`），按「只发安装包」的要求已去掉。
   - **坑**：`dist/` 里没有 `*-release.apk`（只有 `-release-unsigned.apk`）时直接报错退出，不发空壳 Release；这同时是「忘了配签名 secrets」的兜底。签名包不带后缀，发布 glob 用 `*-release.apk` 才能把 unsigned 排除在外。
   - **坑**：Release 开启「不可变发布」后资产不可改，`--clobber` 会失败。
   - **坑**：`gh release create` 是「建 draft → 传资产 → 发布」三步，中途被 `concurrency` 取消会留下草稿 Release。恢复时用 `gh release edit <tag> --draft=false` 提为正式版，或删掉重跑。
