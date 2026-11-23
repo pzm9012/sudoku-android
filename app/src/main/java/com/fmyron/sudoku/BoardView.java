@@ -15,6 +15,8 @@ final class BoardView extends View {
     private final Rect tb = new Rect();
     private final float thick, thin;
     private float cell;
+    /** 边长上限(px),0 表示不限制。大屏横屏时用它把棋盘从「铺满可用高度」收小一些。 */
+    private int maxSize;
 
     BoardView(Context c, int[] given, int[] cur, int[] sol, int[] notes) {
         super(c);
@@ -25,8 +27,12 @@ final class BoardView extends View {
         p.setTextAlign(Paint.Align.CENTER);
     }
 
+    /** 设置边长上限(px),传 0 取消限制。 */
+    void setMaxSize(int px) { maxSize = px; }
+
     @Override protected void onMeasure(int w, int h) {
         int s = Math.min(MeasureSpec.getSize(w), MeasureSpec.getSize(h));
+        if (maxSize > 0 && s > maxSize) s = maxSize;
         setMeasuredDimension(s, s);
     }
 

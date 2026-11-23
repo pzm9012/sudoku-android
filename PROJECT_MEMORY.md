@@ -44,7 +44,7 @@
 
 ## 当前构建版本
 
-当前版本 `versionName = 1.0.1`、`versionCode = 2`（各变体另有 `-legacy` / `-eink` 后缀）。升版本时同时改 [app/build.gradle](app/build.gradle) 的这两个字段，`versionCode` 必须递增才能覆盖安装。
+当前版本 `versionName = 1.0.2`、`versionCode = 3`（各变体另有 `-legacy` / `-eink` 后缀）。升版本时同时改 [app/build.gradle](app/build.gradle) 的这两个字段，`versionCode` 必须递增才能覆盖安装。
 
 | Flavor | 最低系统 | 应用 ID | 外观与差异 |
 | --- | --- | --- | --- |
@@ -93,16 +93,25 @@ APK 按变体和构建类型输出到 `app/build/outputs/apk/<flavor>/<buildType
 
 ### GitHub Actions 手动出包
 
-[build-apk.yml](.github/workflows/build-apk.yml) 只有 `workflow_dispatch`，入参是变体（`all`/`standard`/`legacy`/`eink`）与构建类型（`both`/`debug`/`release`）。选完之后脚本拼出 `assemble<Flavor><Type>` 任务列表，一次 Gradle 调用构建全部目标；产物从 `app/build/outputs/apk/*/*/*.apk` 收进 `dist/` 并改名为 `sudoku-v<version>-<flavor>-<type>[-unsigned|-signed].apk`。
+[build-apk.yml](.github/workflows/build-apk.yml) 只有 `workflow_dispatch`，入参是变体（`all`/`standard`/`legacy`/`eink`）与构建类型（`both`/`debug`/`release`）。选完之后脚本拼出 `assemble<Flavor><Type>` 任务列表，一次 Gradle 调用构建全部目标；产物从 `app/build/outputs/apk/*/*/*.apk` 收进 `dist/` 并改名为 `sudoku-v<version>-<flavor>-<type>.apk`，未签名的 release 产物此时带 `-unsigned` 后缀。
 
 - 上传：每个 APK 单独一个 artifact（14 天），artifact 名与 APK 同名去 `.apk`，下载即「一个 zip 装一个安装包」。`upload-artifact` 是 action 不能在 shell 里循环调用，所以 `Resolve APK names` 步骤按 `dist/` 实际内容算出 `standard_debug` … `eink_release` 六个输出，再由 6 个带 `if: steps.names.outputs.X != ''` 的上传步骤各传一个；`dist/` 为空则步骤直接报错退出。
-- 版本号：`Resolve build info` 步骤用 `sed` 从 [app/build.gradle](app/build.gradle) 取 `defaultConfig.versionName`（只匹配 `versionName =`，不会误取 `versionNameSuffix`），供命名兜底使用；单个 APK 的文件名则读同目录的 `output-metadata.json`（`jq -r '.elements[0].versionName'`），拿不到才回退默认版本。`legacy`/`eink` 的 `versionName` 带 `-legacy`/`-eink` 后缀，文件名里 flavor 已体现，故命名时剥掉该后缀，三者都显示 `-v1.0.1`。
-- 签名：仓库 secrets 里配 `KEYSTORE_BASE64`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD` 四项齐全时，用最新 `build-tools` 的 `apksigner` 给 release 的 unsigned 产物签名，生成 `-signed.apk` 并删掉未签名那份；缺任一项只告警，保留 unsigned。keystore 落在 `$RUNNER_TEMP` 并在 `always()` 步骤里删除。
+- 版本号：`Resolve build info` 步骤用 `sed` 从 [app/build.gradle](app/build.gradle) 取 `defaultConfig.versionName`（只匹配 `versionName =`，不会误取 `versionNameSuffix`），供命名兜底使用；单个 APK 的文件名则读同目录的 `output-metadata.json`（`jq -r '.elements[0].versionName'`），拿不到才回退默认版本。`legacy`/`eink` 的 `versionName` 带 `-legacy`/`-eink` 后缀，文件名里 flavor 已体现，故命名时剥掉该后缀，三者都显示 `-v1.0.2`。
+- 签名：仓库 secrets 里配 `KEYSTORE_BASE64`、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD` 四项齐全时，用最新 `build-tools` 的 `apksigner` 给 release 的 unsigned 产物签名，输出名去掉 `-unsigned`（签名包即 `sudoku-v<version>-<flavor>-release.apk`，与 AGP「只在未签名产物上加后缀」的习惯一致）并删掉未签名那份；缺任一项只告警，保留 unsigned。keystore 落在 `$RUNNER_TEMP` 并在 `always()` 步骤里删除。
   - **坑**：待签名的 glob 必须在改命名规则时同步检查。版本号夹在中间那版要用 `*-release-*-unsigned.apk`；现在版本号在最前，回到 `*-release-unsigned.apk`。glob 匹配不到时不会报错，会「没有待签名的 APK」静默跳过。
   - **坑**：`Resolve APK names` 必须放在签名步骤之后，否则拿到的是 unsigned 名字。
 - Action 版本：`actions/checkout@v7`、`actions/setup-java@v6`、`actions/upload-artifact@v7`，均为 node24 运行时，用于消除 Node.js 20 弃用警告（旧版 checkout v4 / setup-java v4 / upload-artifact v4 都是 node20）。v7/v6 都是 ESM 重写版，输入参数与用法未变；`setup-java` v6 需要 `distribution: temurin` 这类新式发行版名，且默认不再注册 Java problem matcher。
 - SDK：`ubuntu-latest` 自带 SDK，工作流先 `sdkmanager --licenses` 并尝试补装 `platforms;android-37`，缺失的 build-tools 交给 AGP 自动下载。
 - 不跑单元测试与 lint，只出包；不写 `$GITHUB_STEP_SUMMARY`（原来的汇总表已移除）；R8 的 `mapping.txt` 单独作为 artifact 留档。
+- 发布到 Release（可选）：`workflow_dispatch` 多了 `publish_release`（布尔，默认 false）与 `release_tag`（字符串，留空用 `v<version>`）。写 Release/tag 需要 `contents: write`，故 `permissions.contents` 由 `read` 改成 `write`；工作流只在 dispatch 下运行，暴露面有限。发布步骤用 runner 自带的 `gh`，分三种情况：
+  - 同名 Release 已存在 → `gh release upload --clobber`，重跑幂等；
+  - tag 已在远端但没有 Release → `gh release create` **不带** `--target`（带了 gh 会试图移动 tag），先用 `git ls-remote --exit-code --tags origin refs/tags/<tag>` 判断；
+  - 两者都不存在 → 带 `--target $GITHUB_SHA`，把 tag 固化在本次构建的提交上。
+  - `--generate-notes` 与 `--notes` 可以同时用，官方文档明确 `--notes` 会前置到自动生成的说明之前。
+  - **坑**：`all` 变体下 `app/build/outputs/mapping/*/mapping.txt` 是三份同名文件，直接当资产挂会撞名，需先 `cp` 成 `dist/mapping-<variant>.txt`（variant 取父目录名，如 `standardRelease`）。
+  - **坑**：`dist/` 里没有 `*-release.apk`（只有 `-release-unsigned.apk`）时直接报错退出，不发空壳 Release；这同时是「忘了配签名 secrets」的兜底。签名包不带后缀，发布 glob 用 `*-release.apk` 才能把 unsigned 排除在外。
+  - **坑**：Release 开启「不可变发布」后资产不可改，`--clobber` 会失败。
+  - **坑**：`gh release create` 是「建 draft → 传资产 → 发布」三步，中途被 `concurrency` 取消会留下草稿 Release。恢复时用 `gh release edit <tag> --draft=false` 提为正式版，或删掉重跑。
 
 ### Android Studio 签名向导会多留一份 APK
 
@@ -138,15 +147,38 @@ $env:GRADLE_USER_HOME = (Resolve-Path .\.gradle-home).Path
 - **浅色模式**：系统切到浅色后界面正确——白底 `#FEF7FF`、深色标题与棋盘数字、靛蓝实心「新游戏」按钮、`#D9E0FF` 数字键、描边操作键；状态栏白底深色图标、导航栏白底，`Pal.init` 的 `night` 分支与 `applySystemBars` 都按预期工作。
 - **Eink 变体**（装在同一台手机上验证，包名 `com.fmyron.sudoku.eink` 可并存）：
   - 竖屏：纯白背景、黑字与黑框线，四档难度、数字键一行 9 个、撤销/清除/标记/提示齐全，棋盘粗线（3dp 框线、2dp 分隔）与细线区分明显。
-  - 横屏：`sideKeys` 侧栏布局生效——棋盘在左、数字键按 3×3 排在右侧面板、难度分段占满整行。
+  - 横屏：`sideKeys` 侧栏布局生效——棋盘在左、数字键按 3×3 排在右侧面板、操作键 2×2 也在右侧。
   - **菜单边框修复得到真机确认**：弹出菜单的四边圆角黑框完整，不再出现「左右描边被行背景盖住」。
 
-**横屏发现的缺陷（未修复）**：在这台 400dp 高的手机上横屏时，右侧控制栏只拿到约 192dp 高度，而侧栏内容需要约 300dp（状态行 32dp + 数字键 3×48dp + 两项操作 2×48dp + 间距），于是「撤销/清除/标记/提示」和状态行被裁到面板外——`uiautomator` 的视图树里根本找不到这四个按钮，`isShown()` 为 false。竖屏不受影响。目标墨水屏设备横屏高度约 572dp（758px / density 1.325），按同样算法放得下约 432dp，**预计不受影响但未在真机验证**。若要修，稳妥做法是把右侧控制栏套进 `ScrollView`（`fillViewport`），内容放得下时布局不变，放不下时至少能滚动到。
+### 大屏布局（1.0.1 之后新增）
+
+横屏侧栏的触发条件是 `横屏 && (墨水屏 || 最小宽度 >= 600dp)`；棋盘的尺寸上限只对平板生效（`sw >= 600dp`），墨水屏与手机维持原样。
+
+- **左右各占半屏**：左半屏竖向排列「难度分段 + 棋盘」，右半屏放「状态行 + 数字九宫格 + 操作键」，两组各自在半屏内居中。数字键 3 列 × 3 行，操作键 2 列 × 2 行。平板侧栏宽 264dp，墨水屏沿用 `min(216, max(136, 屏宽/3))`。
+- **难度行跟着棋盘走**：原先难度分段占满整行；横屏时移进左半屏、棋盘上方，宽度与棋盘上限一致并居中，避免四个按钮被拉成一长条。
+- **棋盘边长上限 480dp（仅平板）**：`BoardView.setMaxSize(px)` 在 `onMeasure` 里把 `min(可用宽, 可用高)` 再夹一次上限。平板上棋盘原本会被撑满——横屏时按高度铺满（模拟 800dp 高时装满约 690dp）、竖屏时按屏宽铺满（800dp 宽时接近整屏），比右侧键盘大出一截，两半屏明显头重脚轻。夹到 480dp 后：横屏棋盘 960px（=480dp）、难度行同步收窄到 480dp 与之左右对齐；竖屏棋盘也收到 480dp 并水平居中。上限传 0 表示不限制，手机与墨水屏都传 0，行为与之前完全一致。
+- **侧栏可滚动**：侧栏内容约需 300dp。窗口高度不足时（例如手机横屏只有约 192dp 可用）多余部分会被父容器裁掉、按钮直接消失，所以套了一层 `ScrollView`（`fillViewport`）。放得下时布局与不加容器完全一致，放不下时能滚动到。
+- **方向策略**：清单仍写 `screenOrientation="portrait"`，手机启动即竖屏、不会有旋转闪烁；`MainActivity.onCreate` 在 `Pal.eink || smallestScreenWidthDp >= 600` 时调用 `setRequestedOrientation(UNSPECIFIED)` 解除锁定，让平板跟随设备旋转。同时 `configChanges` 去掉了 `orientation|screenSize`，旋转会重建 Activity，由 `buildUi` 重新选择布局（原先带着这两项时旋转不重建，侧栏布局永远不会出现）。
+
+验证方式（这台设备本身是 400dp 宽的手机，用显示覆盖模拟平板）：
+
+```powershell
+adb shell wm size 1600x2560; adb shell wm density 320   # 最小宽度 800dp,等效平板
+adb shell settings put system accelerometer_rotation 0
+adb shell settings put system user_rotation 1           # 横屏;改 0 看竖屏
+adb shell wm size reset; adb shell wm density reset     # 测完还原
+```
+
+模拟 `sw800dp` 实测：横屏 `w1280dp / h800dp` 下棋盘 `960×960px`、难度行与棋盘在左半屏居中，数字键与操作键在右半屏居中（面板中心 1904px，右半屏中心同为 1904px），四个操作键完整可见；竖屏 `w800dp / h1280dp` 下棋盘同为 `960×960px` 并水平居中，顶部难度行仍占满整行。说明平板已不再被锁竖屏。还原屏幕尺寸后用 `user_rotation=1` 强制横屏，应用仍保持 `w400dp h869dp` 竖屏，手机侧的锁定没有被破坏。
+
+### 之前的横屏裁剪缺陷已修复
+
+上一轮记录的「400dp 高手机横屏时右侧控制栏裁掉撤销/清除/标记/提示」已由上述 `ScrollView` 解决：同样条件下滚动面板后，四个按钮的 bounds 从被截断的 36px 高恢复为完整的 144px 高并全部可点击。目标墨水屏设备横屏约 572dp 高，内容本来就放得下，加容器后布局不变。
 
 未验证：
 
 - Eink 在**真实墨水屏面板**上的表现（残影、灰阶、刷新）——这台是普通 LCD 手机，只能验证布局与配色逻辑。
-- 横屏在目标 eink 设备上的实际效果（见上面的缺陷说明）。
+- 平板布局在真实平板设备上的表现：本次是用 `wm size` / `wm density` 覆盖把手机模拟成 `sw800dp` 验证的，没有真机平板；墨水屏横屏同样只在模拟尺寸下看过（目标设备横屏约 572dp 高，按内容高度推算放得下）。
 - `legacy` 变体的真机运行（只跑过构建与单测）。
 
 ### 真机调试踩到的问题
@@ -173,4 +205,4 @@ $env:GRADLE_USER_HOME = (Resolve-Path .\.gradle-home).Path
 - 图标已知风险：外框视觉宽 58dp，半对角约 41dp，超过 66dp 安全圆的半径 33dp，圆形遮罩会切掉四角；要完全避免需把外框缩到约 47dp（画布 43%）。此外矢量里的 `A` 圆弧命令由 Android `PathParser` 解析，只做过编译级验证。
 - 仍需补测：Android 5.x 安装与启动、32 位 ARM 设备、`legacy` 变体真机运行；eink 在真实墨水屏面板上的残影与灰阶、以及目标设备（横屏约 572dp 高）下侧栏是否完整。像素尺寸估算不能代替真机验证。
 - 「填对自动清标记」当时在没有 JDK/SDK 的环境里只做了代码走查与逻辑仿真（按 Java 代码等价移植到脚本，随机 2 万次「落子／改标记／清除 + 单步撤销」，校验撤销后 `cur` 与 `notes` 与操作前完全一致；另用极小撤销容量（9）跑 2 万次，确认裁剪历史时不越界）。**后续已补齐编译与单测**：`GameStateTest` 的 `acceptsGroupedUndoMarker` 与实际代码一起在三个变体上运行通过（当前共 9 条用例）。真机上只验证了单格标记的加入与撤销，**「填入正确数字后同宫其他格标记被清除、且一次撤销能整体还原」这条分组路径没有在真机上走过**。
-- `build-apk.yml` 也没在 GitHub 上跑过。本地只做了这些：用 YAML 解析器确认结构（触发方式、两个 choice 入参、16 个步骤与 `if` 条件、7 处 `upload-artifact`）；把「任务名生成」「产物收集改名」「APK 名解析」「空目录判定」四段 shell 抽出来在本机 bash 里跑过（`all/both` 展开为 6 个任务、6 个 APK 全部映射到正确组合、debug / release / 已签名 / 空目录四种场景符合预期、`nullglob` 下空数组不触发 `set -e` 退出）；签名步骤只按 `apksigner` 文档写了参数，未用真实 keystore 验证。改名加版本号那轮仿真抓到一处回归——签名 glob 会匹配不到而不报错、静默跳过签名，说明改命名规则后必须同步核对 glob；本轮把版本号移到最前，glob 改回 `*-release-unsigned.apk` 并复验（release 命中 3 个、debug 产物不被误判）。
+- `build-apk.yml` 在 GitHub 上还没跑过。本地做过的验证：用 YAML 解析器确认结构（触发方式、`flavor`/`build_type` 两个 choice 入参、`publish_release`/`release_tag`、17 个步骤与 `if` 条件、7 处 `upload-artifact`）；把「任务名生成」「产物收集改名」「APK 名解析」「空目录判定」四段 shell 抽出来在 bash 里跑过（`all/both` 展开为 6 个任务、6 个 APK 全部映射到正确组合、debug / release / 已签名 / 空目录四种场景符合预期、`nullglob` 下空数组不触发 `set -e` 退出）。签名步骤原先只按文档写参数，后来用本地临时生成的 PKCS12 keystore 实跑 `apksigner sign` + `verify` 验证：standard（minSdk 30）得到 v3-only，legacy（minSdk 21）得到 v1+v2+v3，符合 apksigner 按 APK 内 `minSdkVersion` 自动选签名方案的行为，签完的包不需要再 `zipalign`。改名加版本号那轮仿真抓到一处回归——签名 glob 会匹配不到而不报错、静默跳过签名，说明改命名规则后必须同步核对 glob；把版本号移到最前时 glob 改回 `*-release-unsigned.apk` 并复验（release 命中 3 个、debug 产物不被误判）。签名包去后缀那轮把 12 个可能产物名重新过了映射仿真：每个名字唯一命中 `standard_debug` … `eink_release` 之一，发布 glob `*-release.apk` 恰好命中 3 个签名包并排除 3 个 `-unsigned`。最近两轮（Release 发布、去掉 `-signed`）只做了 YAML 解析与逐行复核——本机 Git bash 在沙箱里起不来（`couldn't create signal pipe`），没能跑 `bash -n`，第一次真实运行仍需在 GitHub 上确认。

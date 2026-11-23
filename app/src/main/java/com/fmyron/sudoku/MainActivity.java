@@ -1,6 +1,7 @@
 package com.fmyron.sudoku;
 
 import android.app.Activity;
+import android.content.pm.ActivityInfo;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
@@ -20,8 +21,10 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.widget.Button;
 import android.widget.ImageButton;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 import java.util.Random;
@@ -187,6 +190,11 @@ public class MainActivity extends Activity {
                 (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                         == Configuration.UI_MODE_NIGHT_YES,
                 prefs().getBoolean("dyn", false), prefs().getInt("pal", 0));
+        // 清单里统一锁竖屏,让手机一启动就是竖屏、不出现旋转闪烁;平板(最小宽度
+        // >= 600dp)在这里解除锁定,允许横屏走侧栏布局。墨水屏清单已是 unspecified,
+        // 这里一并显式解除。用 UNSPECIFIED 而不是锁某个方向,因此不会妨碍平板旋转。
+        if (Pal.eink || getResources().getConfiguration().smallestScreenWidthDp >= 600)
+            setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
         GameState saved = loadGame();
         boolean restored = saved != null;
         boolean resumeGeneration = s != null && s.getBoolean("generating", false)
@@ -260,8 +268,12 @@ public class MainActivity extends Activity {
     // ---------- 界面 ----------
 
     private void buildUi() {
-        boolean sideKeys = Pal.eink && getResources().getConfiguration().orientation
-                == Configuration.ORIENTATION_LANDSCAPE;
+        Configuration cfg = getResources().getConfiguration();
+        boolean landscape = cfg.orientation == Configuration.ORIENTATION_LANDSCAPE;
+        // 平板(最小宽度 >= 600dp)与墨水屏横屏时把键盘和操作键放到棋盘右侧;
+        // 手机因为仍锁竖屏,不会走到这里。
+        boolean tablet = cfg.smallestScreenWidthDp >= 600;
+        boolean sideKeys = landscape && (Pal.eink || tablet);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Pal.surface);
@@ -304,11 +316,9 @@ public class MainActivity extends Activity {
         mp.leftMargin = dp(4);
         top.addView(more, mp);
 
-        // 难度分段:四个独立圆角按钮,间距 8dp
+        // 难度分段:四个独立圆角按钮,间距 8dp。竖屏时占满顶部一行;
+        // 侧栏布局时移到左列、棋盘上方(见下面的 sideKeys 分支)。
         LinearLayout seg = new LinearLayout(this);
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, dp(40));
-        sp.topMargin = dp(12); sp.bottomMargin = dp(16);
-        root.addView(seg, sp);
         levelBtns = new Button[names.length];
         for (int i = 0; i < names.length; i++) {
             final int lv = i;
@@ -327,21 +337,50 @@ public class MainActivity extends Activity {
         refreshLevels();
 
         LinearLayout controls = root;
-        LinearLayout.LayoutParams bp;
         if (sideKeys) {
+            int panelDp = tablet ? 264 : Math.min(216, Math.max(136, cfg.screenWidthDp / 3));
             LinearLayout play = new LinearLayout(this);
-            play.setGravity(Gravity.CENTER_VERTICAL);
             root.addView(play, new LinearLayout.LayoutParams(-1, 0, 1));
-            bp = new LinearLayout.LayoutParams(0, -1, 1);
-            play.addView(board, bp);
+
+            // 左右各占半屏:棋盘在左半屏居中,数字九宫格与操作键在右半屏居中。
+            LinearLayout left = new LinearLayout(this);
+            left.setOrientation(LinearLayout.VERTICAL);
+            left.setGravity(Gravity.CENTER_HORIZONTAL);
+            play.addView(left, new LinearLayout.LayoutParams(0, -1, 1));
+            int halfDp = Math.max(240, (cfg.screenWidthDp - 32) / 2); // 减去根容器左右内边距
+            // 平板横屏分辨率高,棋盘若按可用高度撑满会比右侧键盘大出一截,两半屏看起来
+            // 头重脚轻;这里给它一个边长上限收小,难度分段同步收窄以保持与棋盘左右对齐。
+            // 墨水屏屏幕更小、且棋盘本来就受高度限制,不做上限(0 = 不限)。
+            int boardCapDp = tablet ? Math.min(halfDp, 480) : 0;
+            board.setMaxSize(boardCapDp == 0 ? 0 : dp(boardCapDp));
+            int segDp = boardCapDp > 0 ? boardCapDp : Math.min(halfDp, 560);
+            LinearLayout.LayoutParams ssp = new LinearLayout.LayoutParams(dp(segDp), dp(40));
+            ssp.bottomMargin = dp(12);
+            left.addView(seg, ssp);
+            left.addView(board, new LinearLayout.LayoutParams(-1, 0, 1));
+
             controls = new LinearLayout(this);
             controls.setOrientation(LinearLayout.VERTICAL);
-            int width = getResources().getConfiguration().screenWidthDp;
-            LinearLayout.LayoutParams panel = new LinearLayout.LayoutParams(dp(Math.min(216, Math.max(136, width / 3))), -2);
-            panel.setMarginStart(dp(12));
-            play.addView(controls, panel);
+            controls.setGravity(Gravity.CENTER_VERTICAL);
+            // 侧栏内容约需 300dp(状态行 + 九宫格数字键 + 两行操作键)。窗口高度不够时
+            // (例如手机横屏)多余部分会被父容器裁掉、按钮直接消失,所以套一层可滚动容器:
+            // 放得下时 fillViewport 让内容仍按原样铺满,放不下时至少能滚动到。
+            ScrollView scroller = new ScrollView(this);
+            scroller.setFillViewport(true);
+            scroller.addView(controls, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT));
+            FrameLayout right = new FrameLayout(this);
+            play.addView(right, new LinearLayout.LayoutParams(0, -1, 1));
+            right.addView(scroller, new FrameLayout.LayoutParams(
+                    dp(panelDp), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER));
         } else {
-            bp = new LinearLayout.LayoutParams(-1, 0, 1);
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-1, dp(40));
+            sp.topMargin = dp(12); sp.bottomMargin = dp(16);
+            root.addView(seg, sp);
+            // 平板竖屏同样限一个边长上限:否则棋盘会按屏宽铺满(800dp 级平板上接近整屏宽),
+            // 和下面的数字键、操作键比起来明显过大。手机屏窄,上限不生效。
+            board.setMaxSize(tablet ? dp(480) : 0);
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, 0, 1);
             bp.gravity = Gravity.CENTER_HORIZONTAL;
             root.addView(board, bp);
         }

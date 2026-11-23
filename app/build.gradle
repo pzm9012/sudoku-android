@@ -5,9 +5,12 @@ android {
     defaultConfig {
         applicationId = 'com.fmyron.sudoku'
         targetSdk = 37
-        versionCode = 2
-        versionName = '1.0.1'
-        manifestPlaceholders = [gameOrientation: 'portrait', gameConfigChanges: 'orientation|screenSize|keyboardHidden']
+        versionCode = 3
+        versionName = '1.0.2'
+        // 手机按清单锁竖屏;平板在 MainActivity.onCreate 里改成 UNSPECIFIED 解除锁定,
+        // 横屏时由 buildUi 切成侧栏布局。屏幕旋转需重建 Activity,所以 configChanges
+        // 不声明 orientation|screenSize,让 buildUi 重新布局。
+        manifestPlaceholders = [gameOrientation: 'portrait', gameConfigChanges: 'keyboardHidden']
     }
     flavorDimensions = ['target']
     productFlavors {
@@ -25,7 +28,6 @@ android {
             minSdk = 21
             applicationIdSuffix = '.eink'
             versionNameSuffix = '-eink'
-            manifestPlaceholders = [gameOrientation: 'unspecified', gameConfigChanges: 'keyboardHidden']
         }
     }
     sourceSets {

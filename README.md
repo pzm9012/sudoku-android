@@ -13,6 +13,7 @@
 - 深浅模式支持浅色、深色、跟随系统；配色可固定，Android 12 及以上还可跟随系统动态取色
 - 菜单、设置、关于跟随当前配色
 - 界面文字支持简体中文与英文，跟随系统语言切换，应用名称也随之改变
+- 平板横屏：左右各占半屏，左半屏放难度与棋盘，右半屏放九宫格数字键与操作键；平板竖屏把棋盘边长限制在 480dp，避免在高分辨率屏幕上撑满整屏
 - Eink 版：纯白背景、黑色文字，选中／提示／错误分别用单框、双框、下划线表示；横屏把数字键放在棋盘右侧，竖屏放在下方；关闭按键缩放、水波纹和窗口动画
 
 ## 变体
@@ -51,9 +52,9 @@ APK 输出到 `app/build/outputs/apk/<flavor>/<buildType>/`。未配置发布签
 
 每个 APK 单独作为一个 artifact，artifact 名与 APK 同名（去掉 `.apk`），下载得到的就是一个只含该安装包的 zip。
 
-产物名格式为 `sudoku-v<version>-<flavor>-<type>.apk`（如 `sudoku-v1.0.1-standard-release.apk`）。版本号取自该变体构建时生成的 `output-metadata.json`，所以 `legacy` / `eink` 的 `1.0.1-legacy` 之类后缀会被剥掉，三个变体统一显示主版本号。
+产物名格式为 `sudoku-v<version>-<flavor>-<type>.apk`（如 `sudoku-v1.0.2-standard-release.apk`）。版本号取自该变体构建时生成的 `output-metadata.json`，所以 `legacy` / `eink` 的 `1.0.2-legacy` 之类后缀会被剥掉，三个变体统一显示主版本号。
 
-Release 默认无签名，产物带 `-unsigned` 后缀（`sudoku-v1.0.1-standard-release-unsigned.apk`）、不能直接安装。在仓库 Secrets 里配好下面四项后，工作流会用 `apksigner` 签名并改名为 `-signed.apk`，同时把 R8 的 `mapping.txt` 单独存档：
+Release 默认无签名，产物带 `-unsigned` 后缀（`sudoku-v1.0.2-standard-release-unsigned.apk`）、不能直接安装。在仓库 Secrets 里配好下面四项后，工作流会用 `apksigner` 签名并把这个后缀去掉——签名包就是不带后缀的正常名字 `sudoku-v1.0.2-standard-release.apk`；同时把 R8 的 `mapping.txt` 单独存档：
 
 | Secret | 内容 |
 | --- | --- |
@@ -61,6 +62,18 @@ Release 默认无签名，产物带 `-unsigned` 后缀（`sudoku-v1.0.1-standard
 | `KEYSTORE_PASSWORD` | keystore 口令 |
 | `KEY_ALIAS` | 密钥别名 |
 | `KEY_PASSWORD` | 密钥口令 |
+
+### 可选：发布到 GitHub Release
+
+勾选 `publish_release`（`build_type` 需含 `release`）后，工作流会额外建一个 GitHub Release，把签名后的 APK 和 R8 的 `mapping.txt` 挂成资产：
+
+- tag 默认 `v<version>`（取 `defaultConfig.versionName`），也可以在 `release_tag` 里指定；
+- 同名 Release 已存在时覆盖上传资产，重跑不会失败；tag 已在远端但还没有 Release 时复用该 tag，不会移动它；
+- `dist/` 里没有已签名的 `*-release.apk`（此时只剩 `*-release-unsigned.apk`）时该步骤直接报错，不会发一个只含 unsigned 包的 Release —— 这也是「忘了配签名 secrets」的兜底告警；
+- `publish_release` 与 `build_type=debug` 的组合会在构建前的 `Resolve build info` 步骤报错退出，避免跑完却没有 Release；
+- 多份 `mapping.txt` 会按变体目录改名成 `mapping-<variant>.txt` 再挂，避免同名资产冲突。
+
+Release 是长期归档，适合发版（artifact 只保留 14 天）。`mapping.txt` 含混淆前的类名与方法名，仓库若转为公开需先删掉这份资产。同一 tag 分多次发布（如先 `standard` 后 `eink`）建议串行，并发时可能有一方创建失败，重跑即可。
 
 ## 测试与静态检查
 
@@ -117,10 +130,10 @@ adb shell am instrument -w com.fmyron.sudoku.test/com.fmyron.sudoku.MainActivity
 
 - 真机验证覆盖了 `standard` 变体在 Android 17（API 37，arm64）深色与浅色两种外观、以及 instrumentation 套件全通过；`eink` 变体也在同一台手机上验证了竖屏与横屏布局。Android 5.x、32 位 ARM、`legacy` 变体仍未在真机看过
 - Eink 在真实墨水屏面板上的表现（残影、灰阶、刷新）待测，目前只在普通 LCD 手机上验证过布局与配色
-- 横屏且屏幕高度较小时，eink 右侧控制栏会放不下：400dp 高的手机上「撤销/清除/标记/提示」被裁掉（面板需要约 300dp，实际只有约 192dp）。目标墨水屏设备横屏约 572dp 高，预计不受影响但未在真机确认
+- 平板布局是在 400dp 宽的手机上用 `wm size` / `wm density` 覆盖模拟 `sw800dp` 验证的，没有真实平板设备；墨水屏横屏同样只在模拟屏尺寸下看过
 - 极限难度的给定数目标为 24，有限次重试下仍可能达不到；给定数不等于解题技巧难度
 - 图标外框在圆形遮罩下会被切掉四角（外框半对角约 41dp，超出 66dp 安全圆的半径）
-- Android 16 起系统会忽略固定屏幕方向，但目前只对 `sw600dp` 及以上的大屏生效；在 400dp 宽的手机上实测仍按清单锁竖屏
+- Android 16 起系统会忽略固定屏幕方向，但目前只对 `sw600dp` 及以上的大屏生效；手机侧仍由清单锁竖屏，平板在 `onCreate` 里解除锁定
 - 未声明开源许可证
 
 ## 文档
