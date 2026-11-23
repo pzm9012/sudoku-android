@@ -41,7 +41,8 @@ public class MainActivity extends Activity {
     private int myGenerationEpoch;
     private final int[] given = new int[81], cur = new int[81], sol = new int[81];
     private final int[] notes = new int[81];
-    // 撤销栈:值修改 = 格*10+旧值;标记修改 = 100000 + 格*512 + 旧标记位
+    // 撤销栈:值修改 = 格*10+旧值;标记修改 = UNDO_NOTE + 格*512 + 旧标记位;
+    // 分组标记 = UNDO_GROUP + 条目数(见 GameState)。
     private final int[] undo = new int[200];
     private final Random rnd = new Random();
     private int undoN = 0, level = 0, generationLevel = 0, gen = 0;
@@ -626,8 +627,31 @@ public class MainActivity extends Activity {
         board.setEnabled(!generating);
     }
 
+    /**
+     * 落子。填入正确数字时,同宫(3×3)其他空格里该数字的标记自动消除;填错则一个标记都不动。
+     * 清标记与落子合成一组,撤销时整组一起回退。
+     */
     private void set(int i, int v) {
+        int[] cleared = null;
+        int clearedN = 0;
+        if (v != 0 && v == sol[i]) {
+            int bit = 1 << (v - 1), r0 = i / 27 * 3, c0 = i % 9 / 3 * 3;
+            for (int r = r0; r < r0 + 3; r++) {
+                for (int c = c0; c < c0 + 3; c++) {
+                    int k = r * 9 + c;
+                    // 已填格上的残留标记是被遮住的,不必动(清空该格后标记仍会回来)。
+                    if (k != i && cur[k] == 0 && (notes[k] & bit) != 0) {
+                        if (cleared == null) cleared = new int[9];
+                        cleared[clearedN++] = k;
+                    }
+                }
+            }
+        }
+        for (int t = 0; t < clearedN; t++)
+            push(GameState.UNDO_NOTE + cleared[t] * 512 + notes[cleared[t]]);
+        for (int t = 0; t < clearedN; t++) notes[cleared[t]] &= ~(1 << (v - 1));
         push(i * 10 + cur[i]);
+        if (clearedN > 0) push(GameState.UNDO_GROUP + clearedN + 1);
         cur[i] = v;
         board.hint = -1;
         board.invalidate();
@@ -645,7 +669,7 @@ public class MainActivity extends Activity {
     }
 
     private void setNotes(int i, int mask) {
-        push(100000 + i * 512 + notes[i]);
+        push(GameState.UNDO_NOTE + i * 512 + notes[i]);
         notes[i] = mask;
         board.hint = -1;
         board.invalidate();
@@ -673,17 +697,28 @@ public class MainActivity extends Activity {
         else if (notes[i] != 0) setNotes(i, 0);
     }
 
+    /** 撤销一步。若这一步是「落子 + 同宫清标记」的分组,整组一起回退。 */
     private void undo() {
         if (!ready || undoN == 0) return;
-        int e = undo[--undoN];
-        if (e >= 100000) {
-            int i = (e - 100000) / 512;
-            notes[i] = (e - 100000) % 512;
-            board.sel = i;
-        } else {
-            cur[e / 10] = e % 10;
-            board.sel = e / 10;
+        // 分组标记压在该组条目之上,先取出条目数;栈被截断时按剩余条数兜底。
+        int top = undo[undoN - 1], steps;
+        if (top >= GameState.UNDO_GROUP) { undoN--; steps = Math.min(top - GameState.UNDO_GROUP, undoN); }
+        else steps = 1;
+        int cell = -1;
+        for (int s = 0; s < steps && undoN > 0; s++) {
+            int e = undo[--undoN];
+            if (e >= GameState.UNDO_GROUP) break; // 防御:叠在一起的标记不可能是本组条目
+            if (e >= GameState.UNDO_NOTE) {
+                int i = (e - GameState.UNDO_NOTE) / 512;
+                notes[i] = (e - GameState.UNDO_NOTE) % 512;
+                if (cell < 0) cell = i;
+            } else {
+                cur[e / 10] = e % 10;
+                if (cell < 0) cell = e / 10;
+            }
         }
+        // 组内最后压入的是落子,所以先弹到的是被填的格,选中它。
+        if (cell >= 0) board.sel = cell;
         board.hint = -1;
         solved = false; status.setText("");
         board.invalidate();

@@ -74,6 +74,22 @@ public class GameStateTest {
         assertNotNull("conflicting play state must round-trip", GameState.decode(s.encode()));
     }
 
+    /**
+     * 「落子 + 同宫清标记」合成的一组撤销条目要能通过快照校验:分组标记带的是组内条目数,
+     * 本身不指向任何格;条目数超出撤销容量说明数据损坏。
+     */
+    @Test public void acceptsGroupedUndoMarker() {
+        GameState s = sample();
+        s.undo[0] = GameState.UNDO_NOTE + 512 + 1;   // 空格 1 的旧标记
+        s.undo[1] = 10;                              // 空格 1 的旧值
+        s.undo[2] = GameState.UNDO_GROUP + 2;        // 上面两条同属一步
+        s.undoN = 3;
+        assertNotNull(GameState.decode(s.encode()));
+
+        s.undo[2] = GameState.UNDO_GROUP + GameState.UNDO_CAPACITY + 1;
+        try { s.encode(); fail("oversized undo group accepted"); } catch (IllegalArgumentException expected) { }
+    }
+
     @Test public void encodedLengthStaysWithinAcceptedBounds() {
         GameState empty = sample();
         empty.undoN = 0;

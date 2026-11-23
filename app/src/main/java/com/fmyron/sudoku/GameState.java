@@ -7,6 +7,12 @@ import java.util.zip.CRC32;
 final class GameState {
     private static final int MAGIC = 0x53444b31;
     static final int UNDO_CAPACITY = 200;
+    /**
+     * 撤销条目编码:值修改 = 格*10+旧值;标记修改 = UNDO_NOTE + 格*512 + 旧标记位;
+     * 分组标记 = UNDO_GROUP + 组内条目数,压在一次操作的最后,表示「下面 n 条同属一步」。
+     * 三个区间的取值不重叠(值修改 < 1000,标记修改 < 141472)。
+     */
+    static final int UNDO_NOTE = 100000, UNDO_GROUP = 200000;
     /** 编码字节数 = 头部 + 三个 81 格盘面 + 81 个标记位 + 撤销栈 + CRC。 */
     private static final int HEADER_BYTES = 4 /*magic*/ + 1 /*level*/ + 1 /*noteMode*/
             + 1 /*sel*/ + 1 /*hint*/ + 2 /*undoN*/;
@@ -86,7 +92,13 @@ final class GameState {
         }
         for (int i = 0; i < undoN; i++) {
             int e = undo[i], cell;
-            if (e >= 100000) cell = (e - 100000) / 512;
+            if (e >= UNDO_GROUP) {
+                // 分组标记不指向具体格,只带一个组内条目数;超出容量的分组说明数据已损坏。
+                int n = e - UNDO_GROUP;
+                if (n < 1 || n > UNDO_CAPACITY) return false;
+                continue;
+            }
+            if (e >= UNDO_NOTE) cell = (e - UNDO_NOTE) / 512;
             else { if (e < 0) return false; cell = e / 10; }
             if (cell < 0 || cell >= 81 || given[cell] != 0) return false;
         }
