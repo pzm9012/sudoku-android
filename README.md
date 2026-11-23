@@ -8,6 +8,7 @@
 
 - 简单、中等、困难、极限四档难度，给定数目标分别为 40 / 32 / 28 / 24；不设计时
 - 数字键盘、撤销、清除、候选标记（按 1–9 映射到格内九宫位置）、提示、新游戏
+- 在 3×3 宫内填入正确数字时，该数字在其他格的候选标记自动消失；填错则标记原样保留，撤销可整组回退
 - 开局含唯一解与答案一致性复核；放弃当前进度前会请求确认
 - 深浅模式支持浅色、深色、跟随系统；配色可固定，Android 12 及以上还可跟随系统动态取色
 - 菜单、设置、关于跟随当前配色
@@ -44,10 +45,25 @@ APK 输出到 `app/build/outputs/apk/<flavor>/<buildType>/`。未配置发布签
 > $env:GRADLE_USER_HOME = (Resolve-Path .\.gradle-home).Path
 > ```
 
+### 在 GitHub Actions 上手动出包
+
+[.github/workflows/build-apk.yml](.github/workflows/build-apk.yml) 只能手动触发（`workflow_dispatch`）：在仓库的 Actions 页面选 *Build APK* → *Run workflow*，再选变体（`all` / `standard` / `legacy` / `eink`）和构建类型（`both` / `debug` / `release`）。跑完在本次运行的 Artifacts 里下载，保留 14 天。
+
+产物名带版本号：`sudoku-<flavor>-<type>-v<version>.apk`（如 `sudoku-standard-debug-v1.0.1.apk`）。版本号取自该变体构建时生成的 `output-metadata.json`，所以 `legacy` / `eink` 也准确；artifact 本身命名成 `sudoku-<flavor>-<type>-v<version>-<run_number>`。
+
+Release 默认无签名，产物带 `-unsigned` 后缀（`…-v1.0.1-unsigned.apk`）、不能直接安装。在仓库 Secrets 里配好下面四项后，工作流会用 `apksigner` 签名并改名为 `-signed.apk`，同时把 R8 的 `mapping.txt` 单独存档：
+
+| Secret | 内容 |
+| --- | --- |
+| `KEYSTORE_BASE64` | keystore 文件的 base64，如 `base64 -w0 release.jks` |
+| `KEYSTORE_PASSWORD` | keystore 口令 |
+| `KEY_ALIAS` | 密钥别名 |
+| `KEY_PASSWORD` | 密钥口令 |
+
 ## 测试与静态检查
 
 ```powershell
-# JVM 单元测试（SudokuTest、GameStateTest 共 8 条用例）
+# JVM 单元测试（SudokuTest、GameStateTest 共 9 条用例）
 .\gradlew.bat testLegacyDebugUnitTest
 
 # 静态检查
