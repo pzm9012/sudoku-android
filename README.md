@@ -83,7 +83,9 @@ adb install -r -t app\build\outputs\apk\androidTest\standard\debug\app-standard-
 adb shell am instrument -w com.fmyron.sudoku.test/com.fmyron.sudoku.MainActivityUiTest
 ```
 
-跑之前先让屏幕保持常亮（`adb shell svc power stayon true`）。熄屏后界面焦点会转到通知栏，测试会卡在 `waitForIdleSync()` 上。小米/HyperOS 设备若报 `INSTALL_FAILED_USER_RESTRICTED`，把 APK 推到 `/data/local/tmp` 再 `pm install` 可绕过安装确认界面。更多踩坑记录见 [PROJECT_MEMORY.md](PROJECT_MEMORY.md) 的「真机调试踩到的问题」。
+跑之前先让屏幕保持常亮（`adb shell svc power stayon true`）。熄屏后界面焦点会转到通知栏，测试会卡在 `waitForIdleSync()` 上。小米/HyperOS 设备若报 `INSTALL_FAILED_USER_RESTRICTED`，把 APK 推到 `/data/local/tmp` 再 `pm install` 可绕过安装确认界面。
+
+注意 `MainActivityUiTest` 内部用 `UiAutomation` 的 shell 命令启动 Activity，而不是 `Instrumentation.startActivitySync`：国产 ROM（实测 HyperOS / Android 17）会拦截应用在后台自己拉起 Activity，而 `startActivitySync` 没有超时，会导致测试永久挂起且没有任何输出。同理，设置里那个自绘开关的状态切换断言用的是无障碍 `ACTION_CLICK`，因为向对话框窗口注入触摸在 HyperOS 上不生效（真实触摸是正常的）。这两处的取舍都写在代码注释里。更多踩坑记录见 [PROJECT_MEMORY.md](PROJECT_MEMORY.md) 的「真机调试踩到的问题」。
 
 ## 代码结构
 
@@ -113,7 +115,7 @@ adb shell am instrument -w com.fmyron.sudoku.test/com.fmyron.sudoku.MainActivity
 
 ## 已知限制
 
-- 真机验证只覆盖了 `standard` 变体在 Android 17（API 37，arm64）深色模式下的一次完整走查；Android 5.x、32 位 ARM、浅色模式、`legacy` 与 `eink` 变体均未在真机上看过
+- 真机验证只覆盖了 `standard` 变体在 Android 17（API 37，arm64）深色模式下的一次完整走查（含 instrumentation 套件全通过）；Android 5.x、32 位 ARM、浅色模式、`legacy` 与 `eink` 变体均未在真机上看过
 - Eink 的实际残影表现待测
 - 极限难度的给定数目标为 24，有限次重试下仍可能达不到；给定数不等于解题技巧难度
 - 图标外框在圆形遮罩下会被切掉四角（外框半对角约 41dp，超出 66dp 安全圆的半径）

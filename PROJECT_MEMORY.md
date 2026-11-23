@@ -133,10 +133,11 @@ $env:GRADLE_USER_HOME = (Resolve-Path .\.gradle-home).Path
 - 持久化：`am force-stop` 后重启，棋盘、已填数字、标记与标记模式均原样恢复，未重新生成题目——验证了 `apply()` + `onPause` 兜底提交这条路径。
 - 弹窗：溢出菜单（设置/关于）正常；关于页图标（3×3 格 + 对角线 4/9/2、靛蓝框、浅靛蓝内板）渲染正常，版本显示「版本 1.0.1 (2)」。
 - 多语言：用 `cmd locale set-app-locales com.fmyron.sudoku --locales en-US` 切到英文后重启，界面变为 Sudoku / New game / Easy / Medium / Hard / Extreme / Undo / Erase / Notes / Hint / Menu；设置对话框为 Settings / Theme / System / Light / Dark / Color / Use system color / CANCEL / OK，六个色板圆点正常，无文字溢出。英文下棋局状态同样正确恢复。
+- **Instrumentation 套件完整通过**：`am instrument -w com.fmyron.sudoku.test/com.fmyron.sudoku.MainActivityUiTest` 返回 `All MainActivity UI instrumentation checks passed.`（`INSTRUMENTATION_CODE: -1`）。覆盖建盘与控件、真实触摸选格、填数/撤销/标记/提示、`finish()` 后重启的进度与撤销恢复、生成中取消、设置开关的触控区尺寸与语义、换主题后 `recreate()` 的应用。为了让它在 HyperOS 上跑通，测试代码本身做了两处改动，见「真机调试踩到的问题」第 3、4 条。
+- 设置里的开关：手动 `adb shell input tap` 点击中心可从关切到开，且开启后色板圆点按预期变暗（`dyn` 生效路径）。
 
 未验证：
 
-- **instrumentation 套件未跑完**。测试 APK 已成功安装（`com.fmyron.sudoku.test`），但执行 `am instrument` 期间设备中途断开连接，结果未能收集。
 - Eink 变体未在真机安装过（这台是普通手机）；浅色主题、横屏布局、连续操作残影均未看。
 - Android 17 的系统栏在深色模式下显示正常，浅色模式未看。
 
@@ -144,11 +145,15 @@ $env:GRADLE_USER_HOME = (Resolve-Path .\.gradle-home).Path
 
 1. **签名不一致会导致 instrumentation 直接失败**。设备上原先的 1.0.1 是 `CN=FoxMyron` 的 release 证书签的，而 Gradle 构建用 `~/.android/debug.keystore`（`CN=Android Debug`），两者 SHA-256 不同。表现有两层：`adb install -r` 报 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`；强行装上测试包后 `am instrument` 报 `does not have a signature matching the target`。解决方式是卸载后改装 debug 签名版本，代价是丢掉设备上的存档。**注意**：`FoxMyron` 那份 keystore 在磁盘上没找到，重装签名版前需要先卸载当前 debug 版。
 2. **MIUI/HyperOS 会拦截 adb 安装**，报 `INSTALL_FAILED_USER_RESTRICTED: Install canceled by user`。绕开方式是把 APK 推到 `/data/local/tmp` 再 `pm install`，不需要在手机上点「允许安装」。
-3. **屏幕进入 Dozing 会让 instrumentation 卡死**。测试依赖 `waitForIdleSync()` 和界面焦点，熄屏后 `mCurrentFocus` 变成 `NotificationShade`，任务表现为长时间无输出。跑测试前先 `input keyevent KEYCODE_WAKEUP` + `svc power stayon true`（或 `settings put system screen_off_timeout 2147483647`），并让手机别自动锁屏。
+3. **屏幕熄屏或被通知栏遮挡会让测试静默卡住**。测试依赖 `waitForIdleSync()` 与窗口焦点；熄屏后 `mCurrentFocus` 变成 `NotificationShade`，任务表现为长时间无输出、既不报错也不结束。跑前先 `input keyevent KEYCODE_WAKEUP`、`svc power stayon true`、`cmd statusbar collapse`，并让手机别自动锁屏。
 4. **`am instrument` 的 runner 类名不是默认值**。本项目的 `MainActivityUiTest` 直接继承平台 `Instrumentation`，必须用 `am instrument -w com.fmyron.sudoku.test/com.fmyron.sudoku.MainActivityUiTest`，用 `android.app.Instrumentation` 会报 `INSTRUMENTATION_FAILED`。
-5. **`build/reports/problems/problems-report.html` 被 Android Studio 锁住会让构建失败**，报 `AccessDeniedException`，即使所有编译任务都是 UP-TO-DATE。加 `-Dorg.gradle.problems.report=false` 可绕过（该文件也删不掉，需关掉持有它的进程）。
-6. **Android Studio 的 Gradle daemon 与本机构建抢文件监视器**，偶发 `FileWatcherTimeoutException: Starting the watcher timed out`。加 `-Dorg.gradle.vfs.watch=false` 规避。
-7. `gradlew clean` 会删掉 `app/build` 里的调试签名中间产物，紧接着的第一次 `assembleDebug` 常在 `validateSigning*` 上失败，**原样重跑一次即可成功**（两次都观察到这个现象）。
+5. **HyperOS 的后台应用冻结 + 后台启动拦截会让 `Instrumentation.startActivitySync()` 永久阻塞**（本轮最主要的坑）。症状很隐蔽：`am instrument` 无任何输出、进程不崩溃、桌面在前台、`dumpsys activity processes` 里该进程仍挂着 `mInstr=ActiveInstrumentation`、`curProcState=4`。根因是被测进程处于后台时，系统会丢弃「应用自己拉起 Activity」的请求，而 `startActivitySync` 没有超时。
+   - 先试过 `dumpsys deviceidle whitelist +com.fmyron.sudoku` 与 `appops set ... RUN_ANY_IN_BACKGROUND allow`，**都不足以绕过**——这两项解决的是冻结与后台运行，而拦住的是后台启动 Activity（BAL）本身。
+   - 最终改测试代码解决：`launchActivity()` 不再用 `startActivitySync`，改为用 `getUiAutomation().executeShellCommand("am start ...")` 以 shell uid 启动，再轮询 `latestActivity` 等 Activity 就绪。Activity 仍建在被测进程里，`Instrumentation.callActivityOnCreate` 照常回调，所以 `latestActivity` 依然能被拿到。改动只影响测试，不影响应用。
+6. **UiAutomation 注入的触摸对对话框窗口不生效**（同一套代码对 Activity 窗口是有效的——棋盘选格那步能过）。表现为设置里 `tapScreen(switch 中心)` 后开关状态不变，报 `Center touch should toggle the switch`；但同一坐标用 `adb shell input tap` 真实触摸可以正常切换，说明是注入通道的问题，不是应用缺陷。测试已改为验证 48dp 触控区尺寸 + 用 `ACTION_CLICK` 确认开关语义，并在代码注释里写明原因。
+7. **`build/reports/problems/problems-report.html` 被 Android Studio 锁住会让构建失败**，报 `AccessDeniedException`，即使所有编译任务都是 UP-TO-DATE。加 `-Dorg.gradle.problems.report=false` 可绕过（该文件也删不掉，需关掉持有它的进程）。
+8. **Android Studio 的 Gradle daemon 与本机构建抢文件监视器**，偶发 `FileWatcherTimeoutException: Starting the watcher timed out`。加 `-Dorg.gradle.vfs.watch=false` 规避。
+9. `gradlew clean` 会删掉 `app/build` 里的调试签名中间产物，紧接着的第一次 `assembleDebug` 常在 `validateSigning*` 上失败，**原样重跑一次即可成功**（两次都观察到这个现象）。
 
 ### 历史验证
 
@@ -158,6 +163,6 @@ $env:GRADLE_USER_HOME = (Resolve-Path .\.gradle-home).Path
 - 新增 Eink 后，三版 Debug 构建和 Lint 均通过，Eink Release 构建通过。最后一轮没有连接设备或可用 AVD；这次整理文档未重新构建。
 - 图标：三版 Debug 构建通过；用 `aapt2 dump resources` 与 `dump xmltree` 直接核对两个变体 APK 的编译产物，确认彩色版是白底 / `#E2E8FF` 内板 / `#6B82C9` 框线（2.4dp、1.6dp）/ 黑字，墨水屏版是白底 / 黑线（3dp、2dp），两版数字描边同为 0.5dp，覆盖确实生效；`ic_about_logo.xml` 在 standard / legacy / eink 三个 APK 中都已打进去。**关于页那份图标已在真机上确认渲染正确**（见上文「真机验证」）；启动器图标与墨水屏图标仍未目视确认。
 - 图标已知风险：外框视觉宽 58dp，半对角约 41dp，超过 66dp 安全圆的半径 33dp，圆形遮罩会切掉四角；要完全避免需把外框缩到约 47dp（画布 43%）。此外矢量里的 `A` 圆弧命令由 Android `PathParser` 解析，只做过编译级验证。
-- 仍需补测：Android 5.x 安装与启动、32 位 ARM 设备、Android 17 浅色模式下的系统栏与窗口边距、设置里实际切换主题/配色并确认后 `recreate()` 的表现（这次只打开过设置对话框、未提交改动）、instrumentation 套件完整跑通。Eink 需在目标真机分别检查横竖屏、数字键和弹窗是否完整、标记小字可读性，以及连续操作时的残影；像素尺寸估算不能代替真机验证。
+- 仍需补测：Android 5.x 安装与启动、32 位 ARM 设备、Android 17 浅色模式下的系统栏与窗口边距、设置里实际切换主题/配色并确认后 `recreate()` 的表现（instrumentation 里的换主题用例已覆盖 `recreate()` 本身）。Eink 需在目标真机分别检查横竖屏、数字键和弹窗是否完整、标记小字可读性，以及连续操作时的残影；像素尺寸估算不能代替真机验证。
 - 「填对自动清标记」当时在没有 JDK/SDK 的环境里只做了代码走查与逻辑仿真（按 Java 代码等价移植到脚本，随机 2 万次「落子／改标记／清除 + 单步撤销」，校验撤销后 `cur` 与 `notes` 与操作前完全一致；另用极小撤销容量（9）跑 2 万次，确认裁剪历史时不越界）。**后续已补齐编译与单测**：`GameStateTest` 的 `acceptsGroupedUndoMarker` 与实际代码一起在三个变体上运行通过（当前共 9 条用例）。真机上只验证了单格标记的加入与撤销，**「填入正确数字后同宫其他格标记被清除、且一次撤销能整体还原」这条分组路径没有在真机上走过**。
 - `build-apk.yml` 也没在 GitHub 上跑过。本地只做了这些：用 YAML 解析器确认结构（触发方式、两个 choice 入参、16 个步骤与 `if` 条件、7 处 `upload-artifact`）；把「任务名生成」「产物收集改名」「APK 名解析」「空目录判定」四段 shell 抽出来在本机 bash 里跑过（`all/both` 展开为 6 个任务、6 个 APK 全部映射到正确组合、debug / release / 已签名 / 空目录四种场景符合预期、`nullglob` 下空数组不触发 `set -e` 退出）；签名步骤只按 `apksigner` 文档写了参数，未用真实 keystore 验证。改名加版本号那轮仿真抓到一处回归——签名 glob 会匹配不到而不报错、静默跳过签名，说明改命名规则后必须同步核对 glob；本轮把版本号移到最前，glob 改回 `*-release-unsigned.apk` 并复验（release 命中 3 个、debug 产物不被误判）。
