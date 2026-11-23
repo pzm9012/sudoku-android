@@ -36,7 +36,7 @@
 3. **快照校验边界改为推导值**：`GameState` 新增 `UNDO_CAPACITY`、`HEADER_BYTES`、`BOARD_BYTES`、`CRC_BYTES`，`MIN_HEX`/`MAX_HEX` 由此算出（仍等于 838/2438），改格式不再静默失配；补测试锁定这两个字面值。
 4. **生成器加上限**：`generate()` 外层由 `while (true)` 改为最多 `MAX_ATTEMPTS = 32` 轮，超限抛 `IllegalStateException`（调用方原本就捕获 `RuntimeException` 并显示「生成失败，请点击新游戏重试」）。实测 140 次生成全部第一轮成功，上限只用于兜底。
 5. **界面文字全部抽到** [strings.xml](app/src/main/res/values/strings.xml)：难度与色板名改为 `string-array`，`Pal.NAMES` 已删除，`MainActivity` 改为从资源读取 `difficulty_names`；`SetTextI18n` 的 2 条 lint 已消除。带占位符的两处用 `%1$s`（`confirm_level_message`、`about_version`）。
-6. **Eink 菜单左右边框回归**：`Chrome.menu()` 的行背景不透明（白/黑），原来上下各 8dp 内边距而横向为 0，行背景铺满宽度把弹层背景的左右描边盖住，只剩上下可见。现在横向也留 12dp（与圆角半径等宽），纵向维持 8dp。
+6. **Eink 菜单左右边框回归**：`Chrome.menu()` 的行背景不透明（白/黑），原来上下各 8dp 内边距而横向为 0，行背景铺满宽度把弹层背景的左右描边盖住，只剩上下可见。现在横向也留 12dp（与圆角半径等宽），纵向维持 8dp。**已在真机上目视确认四边圆角黑框完整**（见「真机验证」）。
 
 审查中未采纳的一条建议值得记录：原计划给 `cur` 增加「同行/列/宫不得重复」校验，实际查证后这是**错误**的——玩家填错必然产生冲突，`cur` 冲突是合法局面；同理 `set()` 填数字不清空 `notes[i]`，已填格上残留标记也合法。因此在 `valid()` 中留下注释说明这两项不能作为拒绝条件，并补测试 `acceptsLegalPlayStateWithConflictsAndLeftoverNotes` 锁住该行为。
 
@@ -135,11 +135,19 @@ $env:GRADLE_USER_HOME = (Resolve-Path .\.gradle-home).Path
 - 多语言：用 `cmd locale set-app-locales com.fmyron.sudoku --locales en-US` 切到英文后重启，界面变为 Sudoku / New game / Easy / Medium / Hard / Extreme / Undo / Erase / Notes / Hint / Menu；设置对话框为 Settings / Theme / System / Light / Dark / Color / Use system color / CANCEL / OK，六个色板圆点正常，无文字溢出。英文下棋局状态同样正确恢复。
 - **Instrumentation 套件完整通过**：`am instrument -w com.fmyron.sudoku.test/com.fmyron.sudoku.MainActivityUiTest` 返回 `All MainActivity UI instrumentation checks passed.`（`INSTRUMENTATION_CODE: -1`）。覆盖建盘与控件、真实触摸选格、填数/撤销/标记/提示、`finish()` 后重启的进度与撤销恢复、生成中取消、设置开关的触控区尺寸与语义、换主题后 `recreate()` 的应用。为了让它在 HyperOS 上跑通，测试代码本身做了两处改动，见「真机调试踩到的问题」第 3、4 条。
 - 设置里的开关：手动 `adb shell input tap` 点击中心可从关切到开，且开启后色板圆点按预期变暗（`dyn` 生效路径）。
+- **浅色模式**：系统切到浅色后界面正确——白底 `#FEF7FF`、深色标题与棋盘数字、靛蓝实心「新游戏」按钮、`#D9E0FF` 数字键、描边操作键；状态栏白底深色图标、导航栏白底，`Pal.init` 的 `night` 分支与 `applySystemBars` 都按预期工作。
+- **Eink 变体**（装在同一台手机上验证，包名 `com.fmyron.sudoku.eink` 可并存）：
+  - 竖屏：纯白背景、黑字与黑框线，四档难度、数字键一行 9 个、撤销/清除/标记/提示齐全，棋盘粗线（3dp 框线、2dp 分隔）与细线区分明显。
+  - 横屏：`sideKeys` 侧栏布局生效——棋盘在左、数字键按 3×3 排在右侧面板、难度分段占满整行。
+  - **菜单边框修复得到真机确认**：弹出菜单的四边圆角黑框完整，不再出现「左右描边被行背景盖住」。
+
+**横屏发现的缺陷（未修复）**：在这台 400dp 高的手机上横屏时，右侧控制栏只拿到约 192dp 高度，而侧栏内容需要约 300dp（状态行 32dp + 数字键 3×48dp + 两项操作 2×48dp + 间距），于是「撤销/清除/标记/提示」和状态行被裁到面板外——`uiautomator` 的视图树里根本找不到这四个按钮，`isShown()` 为 false。竖屏不受影响。目标墨水屏设备横屏高度约 572dp（758px / density 1.325），按同样算法放得下约 432dp，**预计不受影响但未在真机验证**。若要修，稳妥做法是把右侧控制栏套进 `ScrollView`（`fillViewport`），内容放得下时布局不变，放不下时至少能滚动到。
 
 未验证：
 
-- Eink 变体未在真机安装过（这台是普通手机）；浅色主题、横屏布局、连续操作残影均未看。
-- Android 17 的系统栏在深色模式下显示正常，浅色模式未看。
+- Eink 在**真实墨水屏面板**上的表现（残影、灰阶、刷新）——这台是普通 LCD 手机，只能验证布局与配色逻辑。
+- 横屏在目标 eink 设备上的实际效果（见上面的缺陷说明）。
+- `legacy` 变体的真机运行（只跑过构建与单测）。
 
 ### 真机调试踩到的问题
 
@@ -153,7 +161,7 @@ $env:GRADLE_USER_HOME = (Resolve-Path .\.gradle-home).Path
 6. **UiAutomation 注入的触摸对对话框窗口不生效**（同一套代码对 Activity 窗口是有效的——棋盘选格那步能过）。表现为设置里 `tapScreen(switch 中心)` 后开关状态不变，报 `Center touch should toggle the switch`；但同一坐标用 `adb shell input tap` 真实触摸可以正常切换，说明是注入通道的问题，不是应用缺陷。测试已改为验证 48dp 触控区尺寸 + 用 `ACTION_CLICK` 确认开关语义，并在代码注释里写明原因。
 7. **`build/reports/problems/problems-report.html` 被 Android Studio 锁住会让构建失败**，报 `AccessDeniedException`，即使所有编译任务都是 UP-TO-DATE。加 `-Dorg.gradle.problems.report=false` 可绕过（该文件也删不掉，需关掉持有它的进程）。
 8. **Android Studio 的 Gradle daemon 与本机构建抢文件监视器**，偶发 `FileWatcherTimeoutException: Starting the watcher timed out`。加 `-Dorg.gradle.vfs.watch=false` 规避。
-9. `gradlew clean` 会删掉 `app/build` 里的调试签名中间产物，紧接着的第一次 `assembleDebug` 常在 `validateSigning*` 上失败，**原样重跑一次即可成功**（两次都观察到这个现象）。
+9. `gradlew clean` 会删掉 `app/build` 里的调试签名中间产物，紧接着的第一次构建常在 `validateSigning*` 上失败，**原样重跑一次即可成功**（已观察到三次，每次都是同样的任务、同样的重试即过）。
 
 ### 历史验证
 
@@ -163,6 +171,6 @@ $env:GRADLE_USER_HOME = (Resolve-Path .\.gradle-home).Path
 - 新增 Eink 后，三版 Debug 构建和 Lint 均通过，Eink Release 构建通过。最后一轮没有连接设备或可用 AVD；这次整理文档未重新构建。
 - 图标：三版 Debug 构建通过；用 `aapt2 dump resources` 与 `dump xmltree` 直接核对两个变体 APK 的编译产物，确认彩色版是白底 / `#E2E8FF` 内板 / `#6B82C9` 框线（2.4dp、1.6dp）/ 黑字，墨水屏版是白底 / 黑线（3dp、2dp），两版数字描边同为 0.5dp，覆盖确实生效；`ic_about_logo.xml` 在 standard / legacy / eink 三个 APK 中都已打进去。**关于页那份图标已在真机上确认渲染正确**（见上文「真机验证」）；启动器图标与墨水屏图标仍未目视确认。
 - 图标已知风险：外框视觉宽 58dp，半对角约 41dp，超过 66dp 安全圆的半径 33dp，圆形遮罩会切掉四角；要完全避免需把外框缩到约 47dp（画布 43%）。此外矢量里的 `A` 圆弧命令由 Android `PathParser` 解析，只做过编译级验证。
-- 仍需补测：Android 5.x 安装与启动、32 位 ARM 设备、Android 17 浅色模式下的系统栏与窗口边距、设置里实际切换主题/配色并确认后 `recreate()` 的表现（instrumentation 里的换主题用例已覆盖 `recreate()` 本身）。Eink 需在目标真机分别检查横竖屏、数字键和弹窗是否完整、标记小字可读性，以及连续操作时的残影；像素尺寸估算不能代替真机验证。
+- 仍需补测：Android 5.x 安装与启动、32 位 ARM 设备、`legacy` 变体真机运行；eink 在真实墨水屏面板上的残影与灰阶、以及目标设备（横屏约 572dp 高）下侧栏是否完整。像素尺寸估算不能代替真机验证。
 - 「填对自动清标记」当时在没有 JDK/SDK 的环境里只做了代码走查与逻辑仿真（按 Java 代码等价移植到脚本，随机 2 万次「落子／改标记／清除 + 单步撤销」，校验撤销后 `cur` 与 `notes` 与操作前完全一致；另用极小撤销容量（9）跑 2 万次，确认裁剪历史时不越界）。**后续已补齐编译与单测**：`GameStateTest` 的 `acceptsGroupedUndoMarker` 与实际代码一起在三个变体上运行通过（当前共 9 条用例）。真机上只验证了单格标记的加入与撤销，**「填入正确数字后同宫其他格标记被清除、且一次撤销能整体还原」这条分组路径没有在真机上走过**。
 - `build-apk.yml` 也没在 GitHub 上跑过。本地只做了这些：用 YAML 解析器确认结构（触发方式、两个 choice 入参、16 个步骤与 `if` 条件、7 处 `upload-artifact`）；把「任务名生成」「产物收集改名」「APK 名解析」「空目录判定」四段 shell 抽出来在本机 bash 里跑过（`all/both` 展开为 6 个任务、6 个 APK 全部映射到正确组合、debug / release / 已签名 / 空目录四种场景符合预期、`nullglob` 下空数组不触发 `set -e` 退出）；签名步骤只按 `apksigner` 文档写了参数，未用真实 keystore 验证。改名加版本号那轮仿真抓到一处回归——签名 glob 会匹配不到而不报错、静默跳过签名，说明改命名规则后必须同步核对 glob；本轮把版本号移到最前，glob 改回 `*-release-unsigned.apk` 并复验（release 命中 3 个、debug 产物不被误判）。

@@ -115,11 +115,12 @@ adb shell am instrument -w com.fmyron.sudoku.test/com.fmyron.sudoku.MainActivity
 
 ## 已知限制
 
-- 真机验证只覆盖了 `standard` 变体在 Android 17（API 37，arm64）深色模式下的一次完整走查（含 instrumentation 套件全通过）；Android 5.x、32 位 ARM、浅色模式、`legacy` 与 `eink` 变体均未在真机上看过
-- Eink 的实际残影表现待测
+- 真机验证覆盖了 `standard` 变体在 Android 17（API 37，arm64）深色与浅色两种外观、以及 instrumentation 套件全通过；`eink` 变体也在同一台手机上验证了竖屏与横屏布局。Android 5.x、32 位 ARM、`legacy` 变体仍未在真机看过
+- Eink 在真实墨水屏面板上的表现（残影、灰阶、刷新）待测，目前只在普通 LCD 手机上验证过布局与配色
+- 横屏且屏幕高度较小时，eink 右侧控制栏会放不下：400dp 高的手机上「撤销/清除/标记/提示」被裁掉（面板需要约 300dp，实际只有约 192dp）。目标墨水屏设备横屏约 572dp 高，预计不受影响但未在真机确认
 - 极限难度的给定数目标为 24，有限次重试下仍可能达不到；给定数不等于解题技巧难度
 - 图标外框在圆形遮罩下会被切掉四角（外框半对角约 41dp，超出 66dp 安全圆的半径）
-- 固定屏幕方向在 Android 16 起会被系统忽略
+- Android 16 起系统会忽略固定屏幕方向，但目前只对 `sw600dp` 及以上的大屏生效；在 400dp 宽的手机上实测仍按清单锁竖屏
 - 未声明开源许可证
 
 ## 文档
