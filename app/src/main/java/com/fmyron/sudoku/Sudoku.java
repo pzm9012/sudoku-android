@@ -96,6 +96,9 @@ final class Sudoku {
 
     /** 返回 {题目[81], 答案[81]}。题目经独立校验确认仅有唯一解。 */
     int[][] generate(int level) {
+        if (level < 0 || level >= CLUES.length) {
+            throw new IllegalArgumentException("Unknown difficulty level: " + level);
+        }
         checkCancelled();
         int target = CLUES[level];
         int tries = level == 3 ? 40 : 8;

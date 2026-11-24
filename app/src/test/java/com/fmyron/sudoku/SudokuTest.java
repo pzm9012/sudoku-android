@@ -67,4 +67,17 @@ public class SudokuTest {
             Thread.interrupted();
         }
     }
+
+    @Test
+    public void generateRejectsUnknownDifficultyLevel() {
+        Sudoku sudoku = new Sudoku();
+        for (int level : new int[]{-1, Sudoku.CLUES.length}) {
+            try {
+                sudoku.generate(level);
+                fail("expected IllegalArgumentException for level " + level);
+            } catch (IllegalArgumentException expected) {
+                assertTrue(expected.getMessage().contains(String.valueOf(level)));
+            }
+        }
+    }
 }

@@ -7,10 +7,9 @@ import android.graphics.Rect;
 import android.view.MotionEvent;
 import android.view.View;
 
-/** 自绘 9x9 棋盘,无额外依赖。数组由 Activity 持有,界面重建时可复用。 */
+/** 自绘 9x9 棋盘,无额外依赖。盘面数据由 GameSession 持有,界面重建时可复用。 */
 final class BoardView extends View {
-    final int[] given, cur, sol, notes; // notes[i]:第 d 位为 1 表示标记了数字 d+1
-    int sel = -1, hint = -1;
+    final GameSession game;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Rect tb = new Rect();
     private final float thick, thin;
@@ -18,9 +17,9 @@ final class BoardView extends View {
     /** 边长上限(px),0 表示不限制。大屏横屏时用它把棋盘从「铺满可用高度」收小一些。 */
     private int maxSize;
 
-    BoardView(Context c, int[] given, int[] cur, int[] sol, int[] notes) {
+    BoardView(Context c, GameSession game) {
         super(c);
-        this.given = given; this.cur = cur; this.sol = sol; this.notes = notes;
+        this.game = game;
         float d = c.getResources().getDisplayMetrics().density;
         thick = Pal.eink ? Math.max(3, Math.round(2f * d)) : Math.max(2f, 1.5f * d);
         thin = Pal.eink ? Math.max(1, Math.round(d)) : Math.max(1f, 0.5f * d);
@@ -37,18 +36,19 @@ final class BoardView extends View {
     }
 
     @Override protected void onDraw(Canvas c) {
+        final int sel = game.sel, hint = game.hint;
         float W = getWidth();
         cell = W / 9f;
         p.setStyle(Paint.Style.FILL);
         p.setColor(Pal.surface); c.drawRect(0, 0, W, W, p);
         if (!Pal.eink && (sel >= 0 || hint >= 0)) {
-            int sr = sel / 9, sc = sel % 9, sv = sel >= 0 ? cur[sel] : 0;
+            int sr = sel / 9, sc = sel % 9, sv = sel >= 0 ? game.valueAt(sel) : 0;
             for (int i = 0; i < 81; i++) {
                 int r = i / 9, k = i % 9;
                 if (i == hint) p.setColor(Pal.hintCell);
                 else if (i == sel) p.setColor(Pal.selCell);
                 else if (sel < 0) continue;
-                else if (sv != 0 && cur[i] == sv) p.setColor(Pal.sameCell);
+                else if (sv != 0 && game.valueAt(i) == sv) p.setColor(Pal.sameCell);
                 else if (r == sr || k == sc || (r / 3 == sr / 3 && k / 3 == sc / 3)) p.setColor(Pal.peerCell);
                 else continue;
                 c.drawRect(k * cell, r * cell, (k + 1) * cell, (r + 1) * cell, p);
@@ -80,17 +80,17 @@ final class BoardView extends View {
         p.setStyle(Paint.Style.FILL);
         p.setTextSize(cell * 0.55f);
         for (int i = 0; i < 81; i++) {
-            int v = cur[i];
+            int v = game.valueAt(i);
             if (v == 0) continue;
-            boolean g = given[i] != 0;
-            p.setColor(g ? Pal.onSurface : (v == sol[i] ? Pal.primary : Pal.error));
+            boolean g = game.givenAt(i) != 0;
+            p.setColor(g ? Pal.onSurface : (v == game.solutionAt(i) ? Pal.primary : Pal.error));
             p.setFakeBoldText(g || i == hint);
             String s = String.valueOf(v);
             p.getTextBounds(s, 0, 1, tb);
             float x = (i % 9 + 0.5f) * cell, y = (i / 9 + 0.5f) * cell;
             float baseline = y + tb.height() / 2f;
             c.drawText(s, x, baseline, p);
-            if (Pal.eink && !g && v != sol[i]) {
+            if (Pal.eink && !g && v != game.solutionAt(i)) {
                 c.drawRect(x - cell * 0.16f, baseline + thin * 2,
                         x + cell * 0.16f, baseline + thin * 3, p);
             }
@@ -102,8 +102,8 @@ final class BoardView extends View {
         Paint.FontMetrics fm = p.getFontMetrics();
         float off = -(fm.ascent + fm.descent) / 2f;
         for (int i = 0; i < 81; i++) {
-            int m = notes[i];
-            if (m == 0 || cur[i] != 0) continue;
+            int m = game.noteAt(i);
+            if (m == 0 || game.valueAt(i) != 0) continue;
             float x0 = (i % 9) * cell, y0 = (i / 9) * cell;
             for (int d = 0; d < 9; d++) {
                 if ((m & (1 << d)) == 0) continue;
@@ -126,7 +126,11 @@ final class BoardView extends View {
         if (!isEnabled()) return false;
         if (e.getAction() == MotionEvent.ACTION_DOWN) {
             int r = (int) (e.getY() / cell), k = (int) (e.getX() / cell);
-            if (r >= 0 && r < 9 && k >= 0 && k < 9) { sel = r * 9 + k; hint = -1; invalidate(); }
+            if (r >= 0 && r < 9 && k >= 0 && k < 9) {
+                game.sel = r * 9 + k;
+                game.hint = -1;
+                invalidate();
+            }
             performClick();
             return true;
         }

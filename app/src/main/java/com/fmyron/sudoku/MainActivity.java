@@ -27,7 +27,8 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import java.util.Random;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -42,22 +43,16 @@ public class MainActivity extends Activity {
     // cancelled generation after process death; configuration recreation still resumes it.
     private static int generationEpoch;
     private int myGenerationEpoch;
-    private final int[] given = new int[81], cur = new int[81], sol = new int[81];
-    private final int[] notes = new int[81];
-    // 撤销栈:值修改 = 格*10+旧值;标记修改 = UNDO_NOTE + 格*512 + 旧标记位;
-    // 分组标记 = UNDO_GROUP + 条目数(见 GameState)。
-    private final int[] undo = new int[200];
-    private final Random rnd = new Random();
-    private int undoN = 0, level = 0, generationLevel = 0, gen = 0;
-    private boolean solved = false, ready = false, noteMode = false, generating = false;
+    private final GameSession game = new GameSession();
+    private int generationLevel = 0, gen = 0;
+    private boolean generating = false;
     /** 已有改动只经 apply() 落盘待写,由 flushGame() 在离开前台时同步提交。 */
     private boolean savePending = false;
     private String[] names;
     private BoardView board;
     private Button markBtn, cancelGenBtn, newGameBtn;
     private Button[] levelBtns;
-    private final Button[] gameBtns = new Button[17]; // 4 个难度 + 9 个数字 + 4 个操作
-    private int gameBtnN;
+    private final List<Button> gameBtns = new ArrayList<>(); // 难度 + 数字 + 操作键
     private TextView status;
     private Future<?> generationTask;
     private float d;
@@ -138,6 +133,19 @@ public class MainActivity extends Activity {
 
     private SharedPreferences prefs() { return getSharedPreferences("settings", MODE_PRIVATE); }
 
+    /**
+     * 难度名来自可翻译资源,条目数必须与 {@link Sudoku#CLUES} 一致。多一项时按钮数量
+     * 会超出预期,少一项时高难度不可选;这里统一截断/补齐,记录错误而不是崩溃。
+     */
+    private String[] loadDifficultyNames() {
+        String[] raw = getResources().getStringArray(R.array.difficulty_names);
+        if (raw.length == Sudoku.CLUES.length) return raw;
+        Log.e("Sudoku", "difficulty_names has " + raw.length + " items; expected " + Sudoku.CLUES.length);
+        String[] fixed = new String[Sudoku.CLUES.length];
+        for (int i = 0; i < fixed.length; i++) fixed[i] = i < raw.length ? raw[i] : String.valueOf(i + 1);
+        return fixed;
+    }
+
     private GameState loadGame() {
         try { return GameState.decode(getSharedPreferences("game", MODE_PRIVATE).getString("snapshot", null)); }
         catch (RuntimeException corrupt) { return null; }
@@ -145,15 +153,8 @@ public class MainActivity extends Activity {
 
     /** 当前局面的编码快照;未就绪或数据不合法时返回 null。 */
     private String snapshot() {
-        if (!ready) return null;
-        GameState state = new GameState();
-        System.arraycopy(given, 0, state.given, 0, 81);
-        System.arraycopy(cur, 0, state.cur, 0, 81);
-        System.arraycopy(sol, 0, state.sol, 0, 81);
-        System.arraycopy(notes, 0, state.notes, 0, 81);
-        System.arraycopy(undo, 0, state.undo, 0, undo.length);
-        state.undoN = undoN; state.level = level; state.noteMode = noteMode;
-        state.sel = board.sel; state.hint = board.hint;
+        GameState state = game.toState();
+        if (state == null) return null;
         try { return state.encode(); }
         catch (IllegalArgumentException invalid) {
             Log.e("Sudoku", "Refusing to persist an invalid game state", invalid);
@@ -185,7 +186,7 @@ public class MainActivity extends Activity {
     @Override protected void onCreate(Bundle s) {
         super.onCreate(s);
         d = getResources().getDisplayMetrics().density;
-        names = getResources().getStringArray(R.array.difficulty_names);
+        names = loadDifficultyNames();
         Pal.init(this,
                 (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                         == Configuration.UI_MODE_NIGHT_YES,
@@ -202,23 +203,20 @@ public class MainActivity extends Activity {
                 && s.getInt("generationEpoch", 0) == generationEpoch;
         generationLevel = s != null ? s.getInt("generationLevel", 0) : 0;
         if (generationLevel < 0 || generationLevel >= names.length) resumeGeneration = false;
-        if (restored) {
-            System.arraycopy(saved.given, 0, given, 0, 81);
-            System.arraycopy(saved.cur, 0, cur, 0, 81);
-            System.arraycopy(saved.sol, 0, sol, 0, 81);
-            System.arraycopy(saved.notes, 0, notes, 0, 81);
-            System.arraycopy(saved.undo, 0, undo, 0, undo.length);
-            undoN = saved.undoN; level = saved.level; noteMode = saved.noteMode;
-            solved = java.util.Arrays.equals(cur, sol);
-            ready = true;
-        }
-        board = new BoardView(this, given, cur, sol, notes);
-        if (restored) { board.sel = saved.sel; board.hint = saved.hint; }
+        if (restored) game.restore(saved);
+        board = new BoardView(this, game);
         buildUi();
         // 必须在 setContentView 之后获取,否则 DecorView 为空
         applySystemBars();
-        if (resumeGeneration || !restored) startGame(resumeGeneration ? generationLevel : level);
-        else if (solved) status.setText(R.string.status_solved);
+        if (resumeGeneration) {
+            startGame(generationLevel);
+        } else if (!restored) {
+            // 进程死亡会清空静态 generationEpoch,resumeGeneration 变 false;此时没有棋盘,
+            // 但仍应沿用 Bundle 里用户最后选择的难度,而不是固定回到 0(简单)。
+            startGame(generationLevel >= 0 && generationLevel < names.length ? generationLevel : 0);
+        } else if (game.solved) {
+            status.setText(R.string.status_solved);
+        }
     }
 
     /**
@@ -303,7 +301,7 @@ public class MainActivity extends Activity {
         Button ng = btn(getString(R.string.action_new_game), Pal.primary, 0, Pal.onPrimary, 20, 14);
         newGameBtn = ng;
         ng.setOnClickListener(v -> confirmThen(getString(R.string.confirm_new_game_title),
-                getString(R.string.confirm_new_game_message), () -> startGame(level)));
+                getString(R.string.confirm_new_game_message), () -> startGame(game.level)));
         top.addView(ng, new LinearLayout.LayoutParams(dp(88), dp(40)));
         ImageButton more = new ImageButton(this);
         more.setImageResource(R.drawable.ic_more_vert);
@@ -323,9 +321,9 @@ public class MainActivity extends Activity {
         for (int i = 0; i < names.length; i++) {
             final int lv = i;
             Button b = btn(names[i], 0, 0, Pal.onSurface, 20, 14);
-            gameBtns[gameBtnN++] = b;
+            gameBtns.add(b);
             b.setOnClickListener(v -> {
-                if (lv == level) return;
+                if (lv == game.level) return;
                 confirmThen(getString(R.string.confirm_level_title),
                         getString(R.string.confirm_level_message, names[lv]), () -> startGame(lv));
             });
@@ -406,7 +404,7 @@ public class MainActivity extends Activity {
             }
             final int n = i;
             Button b = btn(String.valueOf(i), Pal.container, 0, Pal.onContainer, 12, 18);
-            gameBtns[gameBtnN++] = b;
+            gameBtns.add(b);
             b.setOnClickListener(v -> fill(n));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, 1);
             lp.leftMargin = lp.rightMargin = dp(2);
@@ -424,18 +422,17 @@ public class MainActivity extends Activity {
             }
             final int k = i;
             Button b = btn(getString(opLabels[i]), 0, Pal.outline, Pal.primary, 24, 16);
-            gameBtns[gameBtnN++] = b;
+            gameBtns.add(b);
             if (i == 2) markBtn = b;
             b.setOnClickListener(v -> {
                 if (k == 0) undo(); else if (k == 1) clear();
-                else if (k == 2) { noteMode = !noteMode; refreshMark(); saveGame(); } else hint();
+                else if (k == 2) { game.setNoteMode(!game.noteMode); refreshMark(); saveGame(); } else hint();
             });
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, 1);
             lp.leftMargin = lp.rightMargin = dp(4);
             ops.addView(b, lp);
         }
         refreshMark();
-        board.setOnTouchListener((v, event) -> generating);
         setContentView(root);
         root.requestApplyInsets();
         refreshGenerationUi();
@@ -443,15 +440,15 @@ public class MainActivity extends Activity {
 
     /** 标记模式开启时按钮高亮(填充容器色),关闭时为描边按钮。 */
     private void refreshMark() {
-        int tc = noteMode ? Pal.onContainer : Pal.primary;
-        markBtn.setBackground(ripple(noteMode ? Pal.container : 0, noteMode ? 0 : Pal.outline, 24,
+        int tc = game.noteMode ? Pal.onContainer : Pal.primary;
+        markBtn.setBackground(ripple(game.noteMode ? Pal.container : 0, game.noteMode ? 0 : Pal.outline, 24,
                 (tc & 0x00FFFFFF) | 0x33000000));
         markBtn.setTextColor(tc);
-        markBtn.setSelected(noteMode);
+        markBtn.setSelected(game.noteMode);
     }
 
     private void refreshLevels() {
-        int selectedLevel = generating ? generationLevel : level;
+        int selectedLevel = generating ? generationLevel : game.level;
         for (int i = 0; i < levelBtns.length; i++) {
             boolean on = i == selectedLevel;
             int tc = on ? Pal.onContainer : Pal.onSurface;
@@ -476,7 +473,18 @@ public class MainActivity extends Activity {
     private void showSettings() {
         final int[] mode = {prefs().getInt("mode", 0)};
         final boolean[] dyn = {prefs().getBoolean("dyn", false) && Pal.dynamicSupported()};
+        // 色板名与 Pal.SEEDS 一一对应;翻译条目数不一致时只显示双方都有的部分,
+        // 避免 paletteNames[i] 数组越界(旧实现按 Pal.SEEDS.length 遍历)。
+        final String[] paletteNames = getResources().getStringArray(R.array.palette_names);
+        if (paletteNames.length != Pal.SEEDS.length) {
+            Log.e("Sudoku", "palette_names has " + paletteNames.length
+                    + " items; expected " + Pal.SEEDS.length);
+        }
+        final int dotCount = Math.min(Pal.SEEDS.length, paletteNames.length);
         final int[] pal = {prefs().getInt("pal", 0)};
+        if (dotCount == 0) pal[0] = 0;
+        else if (pal[0] >= dotCount) pal[0] = dotCount - 1;
+        if (pal[0] < 0) pal[0] = 0;
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -500,9 +508,8 @@ public class MainActivity extends Activity {
         swRow.addView(sw);
         box.addView(swRow, new LinearLayout.LayoutParams(-1, dp(56)));
 
-        final String[] paletteNames = getResources().getStringArray(R.array.palette_names);
         final LinearLayout dots = new LinearLayout(this);
-        final View[] dv = new View[Pal.SEEDS.length];
+        final View[] dv = new View[dotCount];
         final Runnable paint = () -> {
             for (int i = 0; i < dv.length; i++) {
                 GradientDrawable g = new GradientDrawable();
@@ -526,7 +533,7 @@ public class MainActivity extends Activity {
         }
         sw.setOnCheckedChangeListener((b, on) -> { dyn[0] = on; paint.run(); });
         paint.run();
-        box.addView(dots, new LinearLayout.LayoutParams(-2, dp(48)));
+        if (dotCount > 0) box.addView(dots, new LinearLayout.LayoutParams(-2, dp(48)));
 
         Chrome.dialog(this, getString(R.string.settings), box,
                 getString(R.string.action_cancel), getString(R.string.action_ok), () -> {
@@ -579,15 +586,8 @@ public class MainActivity extends Activity {
 
     // ---------- 游戏逻辑 ----------
 
-    /** 玩家是否已填过数字(含提示)。 */
-    private boolean isDirty() {
-        if (!ready || solved) return false;
-        for (int i = 0; i < 81; i++) if (cur[i] != given[i] || notes[i] != 0) return true;
-        return false;
-    }
-
     private void confirmThen(String title, String msg, Runnable go) {
-        if (!isDirty()) { go.run(); return; }
+        if (!game.isDirty()) { go.run(); return; }
         TextView mv = new TextView(this);
         mv.setText(msg); mv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         mv.setTextColor(Pal.onSurface);
@@ -595,6 +595,10 @@ public class MainActivity extends Activity {
     }
 
     private void startGame(int lv) {
+        if (lv < 0 || lv >= Sudoku.CLUES.length) {
+            Log.e("Sudoku", "Ignoring invalid difficulty level " + lv);
+            return;
+        }
         if (generationTask != null) generationTask.cancel(true);
         generationLevel = lv;
         myGenerationEpoch = ++generationEpoch;
@@ -622,15 +626,10 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (my != gen || epoch != generationEpoch || isFinishing() || isDestroyed()) return;
                 generationTask = null;
-                level = lv;
                 generating = false;
                 if (myGenerationEpoch == generationEpoch) generationEpoch++;
-                System.arraycopy(r[0], 0, given, 0, 81);
-                System.arraycopy(r[0], 0, cur, 0, 81);
-                System.arraycopy(r[1], 0, sol, 0, 81);
-                java.util.Arrays.fill(notes, 0);
-                noteMode = false; refreshMark();
-                board.sel = -1; board.hint = -1; undoN = 0; solved = false; ready = true;
+                game.reset(lv, r[0], r[1]);
+                refreshMark();
                 saveGame();
                 status.setText("");
                 board.invalidate();
@@ -652,7 +651,7 @@ public class MainActivity extends Activity {
     }
 
     private void showIdleGameStatus(boolean failed) {
-        if (ready) status.setText(solved ? getString(R.string.status_solved) : "");
+        if (game.hasBoard) status.setText(game.solved ? getString(R.string.status_solved) : "");
         else status.setText(failed ? R.string.status_generation_failed : R.string.status_no_board);
     }
 
@@ -662,127 +661,45 @@ public class MainActivity extends Activity {
         if (cancelGenBtn != null) cancelGenBtn.setVisibility(generating ? View.VISIBLE : View.GONE);
         if (newGameBtn != null) newGameBtn.setEnabled(!generating);
         for (Button b : levelBtns) if (b != null) b.setEnabled(!generating);
-        for (int i = 0; i < gameBtnN; i++) gameBtns[i].setEnabled(!generating);
+        for (Button b : gameBtns) b.setEnabled(!generating);
         board.setEnabled(!generating);
     }
 
-    /**
-     * 落子。填入正确数字时,同宫(3×3)其他空格里该数字的标记自动消除;填错则一个标记都不动。
-     * 清标记与落子合成一组,撤销时整组一起回退。
-     */
-    private void set(int i, int v) {
-        int[] cleared = null;
-        int clearedN = 0;
-        if (v != 0 && v == sol[i]) {
-            int bit = 1 << (v - 1), r0 = i / 27 * 3, c0 = i % 9 / 3 * 3;
-            for (int r = r0; r < r0 + 3; r++) {
-                for (int c = c0; c < c0 + 3; c++) {
-                    int k = r * 9 + c;
-                    // 已填格上的残留标记是被遮住的,不必动(清空该格后标记仍会回来)。
-                    if (k != i && cur[k] == 0 && (notes[k] & bit) != 0) {
-                        if (cleared == null) cleared = new int[9];
-                        cleared[clearedN++] = k;
-                    }
-                }
-            }
-        }
-        for (int t = 0; t < clearedN; t++)
-            push(GameState.UNDO_NOTE + cleared[t] * 512 + notes[cleared[t]]);
-        for (int t = 0; t < clearedN; t++) notes[cleared[t]] &= ~(1 << (v - 1));
-        push(i * 10 + cur[i]);
-        if (clearedN > 0) push(GameState.UNDO_GROUP + clearedN + 1);
-        cur[i] = v;
-        board.hint = -1;
-        board.invalidate();
-    }
-
-    private void checkSolved() {
-        for (int k = 0; k < 81; k++) if (cur[k] != sol[k]) { solved = false; status.setText(""); return; }
-        solved = true;
-        status.setText(R.string.status_solved);
-    }
-
-    private void push(int e) {
-        if (undoN == undo.length) { System.arraycopy(undo, 1, undo, 0, undoN - 1); undoN--; }
-        undo[undoN++] = e;
-    }
-
-    private void setNotes(int i, int mask) {
-        push(GameState.UNDO_NOTE + i * 512 + notes[i]);
-        notes[i] = mask;
-        board.hint = -1;
-        board.invalidate();
-        saveGame();
-    }
-
     private void fill(int n) {
-        int i = board.sel;
-        if (!ready || solved || i < 0 || given[i] != 0) return;
-        if (noteMode) {
-            if (cur[i] != 0) return; // 标记只能加在空格里
-            setNotes(i, notes[i] ^ (1 << (n - 1)));
-            return;
+        if (game.noteMode) {
+            if (!game.toggleNote(game.sel, n)) return;
+        } else {
+            if (!game.fill(game.sel, n)) return;
+            updateSolvedStatus();
         }
-        if (cur[i] == n) return;
-        set(i, n);
-        checkSolved();
+        board.invalidate();
         saveGame();
     }
 
     private void clear() {
-        int i = board.sel;
-        if (!ready || solved || i < 0 || given[i] != 0) return;
-        if (cur[i] != 0) { set(i, 0); status.setText(""); saveGame(); }
-        else if (notes[i] != 0) setNotes(i, 0);
+        if (!game.clear(game.sel)) return;
+        status.setText("");
+        board.invalidate();
+        saveGame();
     }
 
     /** 撤销一步。若这一步是「落子 + 同宫清标记」的分组,整组一起回退。 */
     private void undo() {
-        if (!ready || undoN == 0) return;
-        // 分组标记压在该组条目之上,先取出条目数;栈被截断时按剩余条数兜底。
-        int top = undo[undoN - 1], steps;
-        if (top >= GameState.UNDO_GROUP) { undoN--; steps = Math.min(top - GameState.UNDO_GROUP, undoN); }
-        else steps = 1;
-        int cell = -1;
-        for (int s = 0; s < steps && undoN > 0; s++) {
-            int e = undo[--undoN];
-            if (e >= GameState.UNDO_GROUP) break; // 防御:叠在一起的标记不可能是本组条目
-            if (e >= GameState.UNDO_NOTE) {
-                int i = (e - GameState.UNDO_NOTE) / 512;
-                notes[i] = (e - GameState.UNDO_NOTE) % 512;
-                if (cell < 0) cell = i;
-            } else {
-                cur[e / 10] = e % 10;
-                if (cell < 0) cell = e / 10;
-            }
-        }
-        // 组内最后压入的是落子,所以先弹到的是被填的格,选中它。
-        if (cell >= 0) board.sel = cell;
-        board.hint = -1;
-        solved = false; status.setText("");
+        if (!game.undo()) return;
+        status.setText("");
         board.invalidate();
         saveGame();
     }
 
-    /** 提示:优先选中的空格,否则随机一个空格;没有空格时纠正一个错误格。 */
     private void hint() {
-        if (!ready || solved) return;
-        int target = -1;
-        int s = board.sel;
-        if (s >= 0 && cur[s] == 0) target = s;
-        if (target < 0) target = pick(true);
-        if (target < 0) target = pick(false);
-        if (target < 0) return;
-        set(target, sol[target]);
-        board.sel = target; board.hint = target;
+        if (!game.hint()) return;
+        updateSolvedStatus();
         board.invalidate();
-        checkSolved();
         saveGame();
     }
 
-    private int pick(boolean empty) {
-        int[] c = new int[81]; int n = 0;
-        for (int i = 0; i < 81; i++) if (empty ? cur[i] == 0 : (given[i] == 0 && cur[i] != sol[i])) c[n++] = i;
-        return n == 0 ? -1 : c[rnd.nextInt(n)];
+    private void updateSolvedStatus() {
+        if (game.solved) status.setText(R.string.status_solved);
+        else status.setText("");
     }
 }

@@ -1,0 +1,53 @@
+name: Verify
+
+# 每次推送和 PR 都跑单元测试与三变体 lint；出包仍由手动触发的 build-apk.yml 负责。
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test-and-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      # 与 build-apk.yml 相同：托管镜像自带 SDK，接受 license 后 AGP 可补装缺失组件。
+      - name: Accept Android SDK licenses
+        run: |
+          sdkmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$sdkmanager" ]; then
+            yes | "$sdkmanager" --licenses > /dev/null 2>&1 || true
+            "$sdkmanager" --install "platforms;android-37" > /dev/null 2>&1 || \
+              echo "::warning::platforms;android-37 未能预装，交给 AGP 自动下载"
+          else
+            echo "::warning::找不到 sdkmanager，跳过 license 接受步骤"
+          fi
+
+      - name: Unit tests
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace testStandardDebugUnitTest
+
+      - name: Assemble debug APKs
+        run: ./gradlew --no-daemon --stacktrace assembleStandardDebug assembleLegacyDebug assembleEinkDebug assembleStandardDebugAndroidTest
+
+      - name: Lint all flavors
+        run: ./gradlew --no-daemon --stacktrace lintStandardDebug lintLegacyDebug lintEinkDebug

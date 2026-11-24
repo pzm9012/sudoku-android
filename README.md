@@ -78,12 +78,14 @@ Release 是长期归档，适合发版（artifact 只保留 14 天）。同一 t
 ## 测试与静态检查
 
 ```powershell
-# JVM 单元测试（SudokuTest、GameStateTest 共 9 条用例）
-.\gradlew.bat testLegacyDebugUnitTest
+# JVM 单元测试（GameSessionTest 13 + GameStateTest 7 + SudokuTest 4，共 24 条）
+.\gradlew.bat testStandardDebugUnitTest
 
-# 静态检查
-.\gradlew.bat lintLegacyDebug
+# 静态检查（三个变体）
+.\gradlew.bat lintStandardDebug lintLegacyDebug lintEinkDebug
 ```
+
+[.github/workflows/verify.yml](.github/workflows/verify.yml) 会在每次 `push` 和 PR 时跑单元测试、三变体 Debug 构建（含 instrumentation 测试包）与 lint；出包仍由手动触发的 `build-apk.yml` 负责。
 
 `app/src/androidTest` 下还有一条 `MainActivityUiTest`，需要连接设备或 AVD 才能运行。这个测试直接继承平台 `Instrumentation`，没有引入 androidx.test，所以 Gradle 的 `connected*AndroidTest` 任务不一定能接管，也可以手动跑：
 
@@ -96,15 +98,17 @@ adb install -r -t app\build\outputs\apk\androidTest\standard\debug\app-standard-
 adb shell am instrument -w com.fmyron.sudoku.test/com.fmyron.sudoku.MainActivityUiTest
 ```
 
-跑之前先让屏幕保持常亮（`adb shell svc power stayon true`）。熄屏后界面焦点会转到通知栏，测试会卡在 `waitForIdleSync()` 上。小米/HyperOS 设备若报 `INSTALL_FAILED_USER_RESTRICTED`，把 APK 推到 `/data/local/tmp` 再 `pm install` 可绕过安装确认界面。
+跑之前先让屏幕保持常亮（`adb shell svc power stayon true`）。熄屏后界面焦点会转到通知栏，测试会卡在 `waitForIdleSync()` 上。小米/HyperOS 设备若报 `INSTALL_FAILED_USER_RESTRICTED`，把 APK 推到 `/data/local/tmp` 再 `pm install` 可绕过安装确认界面。套件中也包含「填入正确数字后同宫候选标记被清除、一次撤销整组还原」的用例；当前开发环境没有设备，这条新用例只做了编译验证。
 
 注意 `MainActivityUiTest` 内部用 `UiAutomation` 的 shell 命令启动 Activity，而不是 `Instrumentation.startActivitySync`：国产 ROM（实测 HyperOS / Android 17）会拦截应用在后台自己拉起 Activity，而 `startActivitySync` 没有超时，会导致测试永久挂起且没有任何输出。同理，设置里那个自绘开关的状态切换断言用的是无障碍 `ACTION_CLICK`，因为向对话框窗口注入触摸在 HyperOS 上不生效（真实触摸是正常的）。这两处的取舍都写在代码注释里。更多踩坑记录见 [PROJECT_MEMORY.md](PROJECT_MEMORY.md) 的「真机调试踩到的问题」。
 
 ## 代码结构
 
 - [app/build.gradle](app/build.gradle)：版本、包 ID、三个变体、最低 API、Eink 源集
-- [MainActivity.java](app/src/main/java/com/fmyron/sudoku/MainActivity.java)：界面、交互、偏好与配置变更后的状态恢复
-- [BoardView.java](app/src/main/java/com/fmyron/sudoku/BoardView.java)：棋盘、自绘数字与候选标记、选中与提示反馈
+- [GameSession.java](app/src/main/java/com/fmyron/sudoku/GameSession.java)：纯 Java 的棋局状态与规则（落子、标记、提示、撤销、改动判断），可直接 JVM 单测
+- [MainActivity.java](app/src/main/java/com/fmyron/sudoku/MainActivity.java)：界面、生成调度、偏好与落盘恢复
+- [BoardView.java](app/src/main/java/com/fmyron/sudoku/BoardView.java)：棋盘、自绘数字与候选标记、选中与提示反馈；数据从 `GameSession` 读取
+- [GameState.java](app/src/main/java/com/fmyron/sudoku/GameState.java)：版本化存档、CRC 校验与撤销条目的统一编解码
 - [Sudoku.java](app/src/main/java/com/fmyron/sudoku/Sudoku.java)：题目生成与唯一解校验
 - [Pal.java](app/src/main/java/com/fmyron/sudoku/Pal.java)、[M3Switch.java](app/src/main/java/com/fmyron/sudoku/M3Switch.java)：色板与共用开关
 - `app/src/standard`、`app/src/legacy` 的 `Chrome.java` 与 `app/src/eink/res`：各变体的菜单、弹窗和主题差异
@@ -113,7 +117,7 @@ adb shell am instrument -w com.fmyron.sudoku.test/com.fmyron.sudoku.MainActivity
 
 默认资源（`values/`）是英文，简体中文放在 [values-zh/strings.xml](app/src/main/res/values-zh/strings.xml)。系统语言为中文时使用中文，其余语言回退到英文。新增语言只需新建对应的 `values-<语言>/strings.xml`，无需改代码，也无需在 `build.gradle` 里声明 `resConfigs`。
 
-界面文字全部通过资源引用（包括难度名与配色名，均为 `string-array`），Java 代码里没有可见的中文常量。新增 UI 文字时请同时补 `values/` 与 `values-zh/`，两边的键集合要保持一致，否则 lint 会报 `MissingTranslation`。
+界面文字全部通过资源引用（包括难度名与配色名，均为 `string-array`），Java 代码里没有可见的中文常量。新增 UI 文字时请同时补 `values/` 与 `values-zh/`，两边的键集合要保持一致，否则 lint 会报 `MissingTranslation`。`difficulty_names` 与 `palette_names` 的条目数必须分别和 `Sudoku.CLUES`、`Pal.SEEDS` 一致；长度异常时应用会截断/补齐并写错误日志，不会因数组越界崩溃，但仍应保持顺序和数量正确。
 
 ## 应用图标
 

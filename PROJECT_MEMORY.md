@@ -40,7 +40,16 @@
 
 审查中未采纳的一条建议值得记录：原计划给 `cur` 增加「同行/列/宫不得重复」校验，实际查证后这是**错误**的——玩家填错必然产生冲突，`cur` 冲突是合法局面；同理 `set()` 填数字不清空 `notes[i]`，已填格上残留标记也合法。因此在 `valid()` 中留下注释说明这两项不能作为拒绝条件，并补测试 `acceptsLegalPlayStateWithConflictsAndLeftoverNotes` 锁住该行为。
 
-未处理、留待单独评估的项：MainActivity 偏长（713 行，UI 构建与棋局逻辑可拆）、三套计数做取消（`generationEpoch`/`gen`/`myGenerationEpoch`，逻辑正确但可合并为令牌对象）、`M3Switch` 未做 RTL 镜像、`pick()` 每次 new `int[81]`、`BoardView` 缺无障碍描述。lint 现存 14 条：`ObsoleteSdkInt` 9 条（各变体 minSdk 分支，属预期）、`ClickableViewAccessibility` 2 条、`ViewConstructor` 1 条、`DiscouragedApi` 1 条（固定竖屏，Android 16 起会被忽略）、`DataExtractionRules` 1 条。
+未处理、留待单独评估的项：三套计数做取消（`generationEpoch`/`gen`/`myGenerationEpoch`，逻辑正确但可合并为令牌对象）、`M3Switch` 未做 RTL 镜像、`BoardView` 缺无障碍描述。lint 现存 14 条（standard；legacy/eink 各 5 条）：`ObsoleteSdkInt` 9 条（各变体 minSdk 分支，属预期）、`ClickableViewAccessibility` 1 条（`pressAnim` 的动画监听）、`ViewConstructor` 1 条、`DiscouragedApi` 1 条（固定竖屏，Android 16 起会被忽略）、`DataExtractionRules` 1 条、`AndroidGradlePluginVersion` 1 条（提示 Gradle 9.9.2 可用，当前仍固定 9.9.1）。
+
+## 第二轮代码审查与整改
+
+第二轮审查确认没有当前版本的功能性缺陷，重点整改了三项：
+
+1. **资源数组与 Java 常量解耦**：`difficulty_names` 与 `Sudoku.CLUES`、`palette_names` 与 `Pal.SEEDS` 的条目数来自可翻译资源，长度不一致时旧代码会在 `gameBtns[17]` 或 `paletteNames[i]` 处数组越界。现在 `loadDifficultyNames()` 会截断/补齐并记录错误，色板按 `Math.min(Pal.SEEDS.length, paletteNames.length)` 显示，`Sudoku.generate()` 也拒绝超出范围的难度；按钮容器改成 `List<Button>`，不再依赖固定 17 格。
+2. **棋局逻辑抽成可单测的 `GameSession`**：`given/cur/sol/notes`、撤销栈、选中格、标记模式与 `solved` 都集中到纯 Java 类；数组改为私有，`BoardView` 与测试通过只读访问器读取，`MainActivity` 只保留界面、生成调度与落盘。`pick()` 改为水库采样，不再每次分配 `int[81]`。新增 `GameSessionTest` 13 条，覆盖同宫清标记 + 整组撤销、分组存档往返、错误落子、清除保留隐藏标记、提示（选中格/无选中/满盘纠错）、改动判断、存档往返和撤销历史裁剪。
+3. **撤销编码集中到 `GameState`**：新增 `valueEntry`/`noteEntry`/`groupEntry` 与对应解析方法，`GameState.valid()` 和 `GameSession` 共用，`MainActivity` 不再重复 `*10`、`*512`、`200`。新增 `.github/workflows/verify.yml`，push/PR 时跑单元测试、三变体 Debug 构建（含 instrumentation 测试包）与 lint。
+4. **进程死亡后的首局难度**：`MainActivity.onCreate` 在没有存档时改用 Bundle 里最后选择的 `generationLevel`，避免首次生成过程中进程被杀、重开后静默退回简单难度。`MainActivityUiTest` 也补了一条「填对清同宫标记 + 一次撤销整组还原」的用例，但当前环境无设备，尚未实际运行。
 
 ## 当前构建版本
 
@@ -70,7 +79,7 @@ Standard 和 Legacy 包名相同，不能并装；相同签名且满足版本更
 
 - [应用构建配置](app/build.gradle)：版本、包 ID、变体、最低 API、Eink 源集和 Release 压缩。
 - [Android CI 工作流](.github/workflows/build-apk.yml)：手动触发，按变体与构建类型出 Debug/Release APK，可选签名。
-- [MainActivity.java](app/src/main/java/com/fmyron/sudoku/MainActivity.java)：界面、棋局交互、偏好和 Activity 重建时的状态恢复。
+- [MainActivity.java](app/src/main/java/com/fmyron/sudoku/MainActivity.java) 与 [GameSession.java](app/src/main/java/com/fmyron/sudoku/GameSession.java)：界面、棋局交互、后台生成、偏好和 Activity 重建时的状态恢复；纯 Java 的棋局规则在 `GameSession`。
 - [BoardView.java](app/src/main/java/com/fmyron/sudoku/BoardView.java)：棋盘、自绘数字与候选标记、选中和提示反馈。
 - [Sudoku.java](app/src/main/java/com/fmyron/sudoku/Sudoku.java)：生成器和唯一解校验。
 - [Pal.java](app/src/main/java/com/fmyron/sudoku/Pal.java) 与 [M3Switch.java](app/src/main/java/com/fmyron/sudoku/M3Switch.java)：主题色板和共用开关。
@@ -199,10 +208,11 @@ adb shell wm size reset; adb shell wm density reset     # 测完还原
 
 - 历史 JVM 抽查每档 30 道题，共 120 道，均通过唯一解检查；这不证明每道极限题都能达到目标给定数，也不代表低端设备耗时已验证。
 - 代码审查整改后：8 条单元测试（`GameStateTest` 5 条、`SudokuTest` 3 条，加入自动清标记后又补 1 条，现为 9 条）在三个变体上全部通过，`assembleDebug`（Standard/Legacy/Eink）、`assembleStandardDebugAndroidTest`、`lintStandardDebug` 均成功。新增测试含 `acceptsLegalPlayStateWithConflictsAndLeftoverNotes` 与 `encodedLengthStaysWithinAcceptedBounds`。
+- 第二轮整改后（2026-11-24）：`testStandardDebugUnitTest` 共 24 条通过（`GameSessionTest` 13、`GameStateTest` 7、`SudokuTest` 4）；`lintStandardDebug` 0 error / 14 warning，`lintLegacyDebug` 与 `lintEinkDebug` 各 0 error / 5 warning；三变体 Debug APK、`assembleStandardDebugAndroidTest` 与 `assembleEinkRelease` 构建成功（新增的自动清标记 instrumentation 用例只做了编译，尚未运行）。`verify.yml` 尚未在 GitHub 上实际触发。
 - 多语言：`clean` 后三版 Debug 构建、单元测试、`assembleStandardDebugAndroidTest`、`lintStandardDebug` 均通过，lint 未新增 `MissingTranslation`（仍 14 条）。用 `aapt2` 核对三版 APK 均为 `application-label: Sudoku` + `application-label-zh: 数独`，`locales: '--_--' 'zh'`；`values` 与 `values-zh` 键集合比对完全一致（29 项）。英文界面后续已在真机上目视确认，见上文「真机验证」。
 - 新增 Eink 后，三版 Debug 构建和 Lint 均通过，Eink Release 构建通过。最后一轮没有连接设备或可用 AVD；这次整理文档未重新构建。
 - 图标：三版 Debug 构建通过；用 `aapt2 dump resources` 与 `dump xmltree` 直接核对两个变体 APK 的编译产物，确认彩色版是白底 / `#E2E8FF` 内板 / `#6B82C9` 框线（2.4dp、1.6dp）/ 黑字，墨水屏版是白底 / 黑线（3dp、2dp），两版数字描边同为 0.5dp，覆盖确实生效；`ic_about_logo.xml` 在 standard / legacy / eink 三个 APK 中都已打进去。**关于页那份图标已在真机上确认渲染正确**（见上文「真机验证」）；启动器图标与墨水屏图标仍未目视确认。
 - 图标已知风险：外框视觉宽 58dp，半对角约 41dp，超过 66dp 安全圆的半径 33dp，圆形遮罩会切掉四角；要完全避免需把外框缩到约 47dp（画布 43%）。此外矢量里的 `A` 圆弧命令由 Android `PathParser` 解析，只做过编译级验证。
 - 仍需补测：Android 5.x 安装与启动、32 位 ARM 设备、`legacy` 变体真机运行；eink 在真实墨水屏面板上的残影与灰阶、以及目标设备（横屏约 572dp 高）下侧栏是否完整。像素尺寸估算不能代替真机验证。
-- 「填对自动清标记」当时在没有 JDK/SDK 的环境里只做了代码走查与逻辑仿真（按 Java 代码等价移植到脚本，随机 2 万次「落子／改标记／清除 + 单步撤销」，校验撤销后 `cur` 与 `notes` 与操作前完全一致；另用极小撤销容量（9）跑 2 万次，确认裁剪历史时不越界）。**后续已补齐编译与单测**：`GameStateTest` 的 `acceptsGroupedUndoMarker` 与实际代码一起在三个变体上运行通过（当前共 9 条用例）。真机上只验证了单格标记的加入与撤销，**「填入正确数字后同宫其他格标记被清除、且一次撤销能整体还原」这条分组路径没有在真机上走过**。
+- 「填对自动清标记」当时在没有 JDK/SDK 的环境里只做了代码走查与逻辑仿真（按 Java 代码等价移植到脚本，随机 2 万次「落子／改标记／清除 + 单步撤销」，校验撤销后 `cur` 与 `notes` 与操作前完全一致；另用极小撤销容量（9）跑 2 万次，确认裁剪历史时不越界）。**后续已补齐编译与单测**：`GameStateTest` 的 `acceptsGroupedUndoMarker` 与实际代码一起在三个变体上运行通过；第二轮把逻辑搬进 `GameSession` 后，`GameSessionTest` 的 `correctFillClearsSameBoxNotesAndUndoRestoresGroupAsOneStep` 与 `groupedUndoSurvivesSnapshotRoundTrip` 覆盖「同宫清标记 + 一次撤销整体还原」及该分组经过存档往返后的还原，另补了两条 `pick()`/满盘纠错测试，当前共 24 条用例。`MainActivityUiTest` 新增 `testCorrectFillClearsSameBoxNotesAsOneUndoStep` 走真实点击路径，但当前环境没有设备，**该用例只编译通过，尚未实际运行**。
 - `build-apk.yml` 在 GitHub 上还没跑过。本地做过的验证：用 YAML 解析器确认结构（触发方式、`flavor`/`build_type` 两个 choice 入参、`publish_release`/`release_tag`、17 个步骤与 `if` 条件、7 处 `upload-artifact`）；把「任务名生成」「产物收集改名」「APK 名解析」「空目录判定」四段 shell 抽出来在 bash 里跑过（`all/both` 展开为 6 个任务、6 个 APK 全部映射到正确组合、debug / release / 已签名 / 空目录四种场景符合预期、`nullglob` 下空数组不触发 `set -e` 退出）。签名步骤原先只按文档写参数，后来用本地临时生成的 PKCS12 keystore 实跑 `apksigner sign` + `verify` 验证：standard（minSdk 30）得到 v3-only，legacy（minSdk 21）得到 v1+v2+v3，符合 apksigner 按 APK 内 `minSdkVersion` 自动选签名方案的行为，签完的包不需要再 `zipalign`。改名加版本号那轮仿真抓到一处回归——签名 glob 会匹配不到而不报错、静默跳过签名，说明改命名规则后必须同步核对 glob；把版本号移到最前时 glob 改回 `*-release-unsigned.apk` 并复验（release 命中 3 个、debug 产物不被误判）。签名包去后缀那轮把 12 个可能产物名重新过了映射仿真：每个名字唯一命中 `standard_debug` … `eink_release` 之一，发布 glob `*-release.apk` 恰好命中 3 个签名包并排除 3 个 `-unsigned`。最近两轮（Release 发布、去掉 `-signed`）只做了 YAML 解析与逐行复核——本机 Git bash 在沙箱里起不来（`couldn't create signal pipe`），没能跑 `bash -n`，第一次真实运行仍需在 GitHub 上确认。

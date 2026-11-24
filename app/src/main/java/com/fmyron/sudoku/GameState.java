@@ -13,6 +13,21 @@ final class GameState {
      * 三个区间的取值不重叠(值修改 < 1000,标记修改 < 141472)。
      */
     static final int UNDO_NOTE = 100000, UNDO_GROUP = 200000;
+    private static final int VALUE_STRIDE = 10;
+    private static final int NOTE_STRIDE = 512;
+
+    // 撤销条目的唯一编码/解码入口。快照校验与 GameSession 都走这里,避免格式漂移。
+    static int valueEntry(int cell, int oldValue) { return cell * VALUE_STRIDE + oldValue; }
+    static int noteEntry(int cell, int oldMask) { return UNDO_NOTE + cell * NOTE_STRIDE + oldMask; }
+    static int groupEntry(int entries) { return UNDO_GROUP + entries; }
+    static boolean isNoteEntry(int entry) { return entry >= UNDO_NOTE && entry < UNDO_GROUP; }
+    static boolean isGroupEntry(int entry) { return entry >= UNDO_GROUP; }
+    static int noteCell(int entry) { return (entry - UNDO_NOTE) / NOTE_STRIDE; }
+    static int noteMask(int entry) { return (entry - UNDO_NOTE) % NOTE_STRIDE; }
+    static int valueCell(int entry) { return entry / VALUE_STRIDE; }
+    static int valueDigit(int entry) { return entry % VALUE_STRIDE; }
+    static int groupCount(int entry) { return entry - UNDO_GROUP; }
+
     /** 编码字节数 = 头部 + 三个 81 格盘面 + 81 个标记位 + 撤销栈 + CRC。 */
     private static final int HEADER_BYTES = 4 /*magic*/ + 1 /*level*/ + 1 /*noteMode*/
             + 1 /*sel*/ + 1 /*hint*/ + 2 /*undoN*/;
@@ -92,15 +107,15 @@ final class GameState {
         }
         for (int i = 0; i < undoN; i++) {
             int e = undo[i], cell;
-            if (e >= UNDO_GROUP) {
+            if (isGroupEntry(e)) {
                 // 分组标记不指向具体格,只带一个组内条目数;超出容量的分组说明数据已损坏。
-                int n = e - UNDO_GROUP;
+                int n = groupCount(e);
                 if (n < 1 || n > UNDO_CAPACITY) return false;
                 continue;
             }
-            if (e >= UNDO_NOTE) cell = (e - UNDO_NOTE) / 512;
-            else { if (e < 0) return false; cell = e / 10; }
-            if (cell < 0 || cell >= 81 || given[cell] != 0) return false;
+            if (isNoteEntry(e)) cell = noteCell(e);
+            else { if (e < 0) return false; cell = valueCell(e); }
+            if (cell < 0 || cell >= given.length || given[cell] != 0) return false;
         }
         return true;
     }

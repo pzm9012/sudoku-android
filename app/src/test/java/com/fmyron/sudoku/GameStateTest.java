@@ -101,4 +101,26 @@ public class GameStateTest {
         assertEquals("largest legal snapshot", 2438, full.encode().length());
         assertNotNull(GameState.decode(full.encode()));
     }
+
+    /** 撤销条目是存档格式的一部分,锁定编码值,改 stride 时必须同时升 MAGIC 并迁移。 */
+    @Test public void undoEntryEncodingIsStable() {
+        int value = GameState.valueEntry(40, 7);
+        assertEquals(407, value);
+        assertEquals(40, GameState.valueCell(value));
+        assertEquals(7, GameState.valueDigit(value));
+        assertFalse(GameState.isNoteEntry(value));
+        assertFalse(GameState.isGroupEntry(value));
+
+        int note = GameState.noteEntry(40, 7);
+        assertEquals(GameState.UNDO_NOTE + 40 * 512 + 7, note);
+        assertTrue(GameState.isNoteEntry(note));
+        assertFalse(GameState.isGroupEntry(note));
+        assertEquals(40, GameState.noteCell(note));
+        assertEquals(7, GameState.noteMask(note));
+
+        int group = GameState.groupEntry(7);
+        assertEquals(GameState.UNDO_GROUP + 7, group);
+        assertTrue(GameState.isGroupEntry(group));
+        assertEquals(7, GameState.groupCount(group));
+    }
 }
