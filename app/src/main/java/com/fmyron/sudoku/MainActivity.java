@@ -10,6 +10,7 @@ import android.graphics.drawable.StateListDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.TextUtils;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -44,6 +45,8 @@ public class MainActivity extends Activity {
     private static int generationEpoch;
     private int myGenerationEpoch;
     private final GameSession game = new GameSession();
+    final Pal pal = new Pal();
+    private Runnable activePopupDismiss;
     private int generationLevel = 0, gen = 0;
     private boolean generating = false;
     /** 已有改动只经 apply() 落盘待写,由 flushGame() 在离开前台时同步提交。 */
@@ -70,7 +73,7 @@ public class MainActivity extends Activity {
 
     /** 带水波纹的圆角背景。 */
     android.graphics.drawable.Drawable ripple(int fill, int stroke, float radiusDp, int rippleColor) {
-        if (Pal.eink) {
+        if (pal.eink) {
             StateListDrawable states = new StateListDrawable();
             states.addState(new int[]{android.R.attr.state_pressed}, einkButton(radiusDp, true));
             states.addState(new int[]{android.R.attr.state_selected}, einkButton(radiusDp, true));
@@ -90,8 +93,8 @@ public class MainActivity extends Activity {
     }
 
     /** 按下缩小、松开回弹;不拦截点击。 */
-    private static void pressAnim(View v) {
-        if (Pal.eink) return;
+    private void pressAnim(View v) {
+        if (pal.eink) return;
         v.setOnTouchListener((view, e) -> {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
@@ -103,6 +106,22 @@ public class MainActivity extends Activity {
             }
             return false;
         });
+    }
+
+    /** 登记当前弹窗并在 onDestroy 时统一收尾；若已有上一个弹窗则会先将其关闭，避免窗口泄漏或叠加。 */
+    void trackPopup(Runnable dismiss) {
+        dismissActivePopup();
+        activePopupDismiss = dismiss;
+    }
+
+    void untrackPopup(Runnable dismiss) {
+        if (activePopupDismiss == dismiss) activePopupDismiss = null;
+    }
+
+    private void dismissActivePopup() {
+        Runnable dismiss = activePopupDismiss;
+        activePopupDismiss = null;
+        if (dismiss != null) dismiss.run();
     }
 
     Button btn(String t, int fill, int stroke, int textColor, float radius, int textSp) {
@@ -187,14 +206,14 @@ public class MainActivity extends Activity {
         super.onCreate(s);
         d = getResources().getDisplayMetrics().density;
         names = loadDifficultyNames();
-        Pal.init(this,
+        pal.init(this,
                 (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                         == Configuration.UI_MODE_NIGHT_YES,
                 prefs().getBoolean("dyn", false), prefs().getInt("pal", 0));
         // 清单里统一锁竖屏,让手机一启动就是竖屏、不出现旋转闪烁;平板(最小宽度
         // >= 600dp)在这里解除锁定,允许横屏走侧栏布局。墨水屏清单已是 unspecified,
         // 这里一并显式解除。用 UNSPECIFIED 而不是锁某个方向,因此不会妨碍平板旋转。
-        if (Pal.eink || getResources().getConfiguration().smallestScreenWidthDp >= 600)
+        if (pal.eink || getResources().getConfiguration().smallestScreenWidthDp >= 600)
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
         GameState saved = loadGame();
         boolean restored = saved != null;
@@ -204,7 +223,7 @@ public class MainActivity extends Activity {
         generationLevel = s != null ? s.getInt("generationLevel", 0) : 0;
         if (generationLevel < 0 || generationLevel >= names.length) resumeGeneration = false;
         if (restored) game.restore(saved);
-        board = new BoardView(this, game);
+        board = new BoardView(this, game, pal);
         buildUi();
         // 必须在 setContentView 之后获取,否则 DecorView 为空
         applySystemBars();
@@ -236,6 +255,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        dismissActivePopup();
         gen++;
         if (generationTask != null) generationTask.cancel(true);
         generationTask = null;
@@ -245,12 +265,12 @@ public class MainActivity extends Activity {
     /** 状态栏/导航栏底色与图标明暗。30+ 用 WindowInsetsController,低版本用 systemUiVisibility。 */
     @SuppressWarnings("deprecation")
     private void applySystemBars() {
-        getWindow().setStatusBarColor(Pal.eink && Build.VERSION.SDK_INT < 23 ? Color.BLACK : Pal.surface);
-        getWindow().setNavigationBarColor(Pal.eink && Build.VERSION.SDK_INT < 26 ? Color.BLACK : Pal.surface);
+        getWindow().setStatusBarColor(pal.eink && Build.VERSION.SDK_INT < 23 ? Color.BLACK : pal.surface);
+        getWindow().setNavigationBarColor(pal.eink && Build.VERSION.SDK_INT < 26 ? Color.BLACK : pal.surface);
         if (Build.VERSION.SDK_INT >= 30) {
             WindowInsetsController wic = getWindow().getInsetsController();
             if (wic != null) wic.setSystemBarsAppearance(
-                    Pal.night ? 0 : (WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    pal.night ? 0 : (WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                             | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS),
                     WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
                             | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
@@ -259,7 +279,7 @@ public class MainActivity extends Activity {
             int f = dv.getSystemUiVisibility();
             int light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
                     | (Build.VERSION.SDK_INT >= 26 ? View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
-            dv.setSystemUiVisibility(Pal.night ? (f & ~light) : (f | light));
+            dv.setSystemUiVisibility(pal.night ? (f & ~light) : (f | light));
         }
     }
 
@@ -271,10 +291,10 @@ public class MainActivity extends Activity {
         // 平板(最小宽度 >= 600dp)与墨水屏横屏时把键盘和操作键放到棋盘右侧;
         // 手机因为仍锁竖屏,不会走到这里。
         boolean tablet = cfg.smallestScreenWidthDp >= 600;
-        boolean sideKeys = landscape && (Pal.eink || tablet);
+        boolean sideKeys = landscape && (pal.eink || tablet);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Pal.surface);
+        root.setBackgroundColor(pal.surface);
         // 配色切换会重建 Activity；即使窗口 inset 尚未派发，也要保留基础间距。
         root.setPadding(dp(16), dp(8), dp(16), dp(16));
         root.setOnApplyWindowInsetsListener((v, in) -> {
@@ -296,17 +316,21 @@ public class MainActivity extends Activity {
         root.addView(top, new LinearLayout.LayoutParams(-1, dp(48)));
         TextView title = new TextView(this);
         title.setText(R.string.app_name); title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
-        title.setTextColor(Pal.onSurface);
+        title.setTextColor(pal.onSurface);
+        title.setSingleLine(true); title.setEllipsize(TextUtils.TruncateAt.END);
         top.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        Button ng = btn(getString(R.string.action_new_game), Pal.primary, 0, Pal.onPrimary, 20, 14);
+        Button ng = btn(getString(R.string.action_new_game), pal.primary, 0, pal.onPrimary, 20, 14);
+        ng.setPadding(dp(16), 0, dp(16), 0);
+        ng.setMinWidth(dp(88)); ng.setMinimumWidth(dp(88));
+        ng.setSingleLine(true);
         newGameBtn = ng;
         ng.setOnClickListener(v -> confirmThen(getString(R.string.confirm_new_game_title),
                 getString(R.string.confirm_new_game_message), () -> startGame(game.level)));
-        top.addView(ng, new LinearLayout.LayoutParams(dp(88), dp(40)));
+        top.addView(ng, new LinearLayout.LayoutParams(-2, dp(40)));
         ImageButton more = new ImageButton(this);
         more.setImageResource(R.drawable.ic_more_vert);
-        more.setImageTintList(ColorStateList.valueOf(Pal.onSurface));
-        more.setBackground(ripple(0, 0, 20, (Pal.onSurface & 0x00FFFFFF) | 0x33000000));
+        more.setImageTintList(ColorStateList.valueOf(pal.onSurface));
+        more.setBackground(ripple(0, 0, 20, (pal.onSurface & 0x00FFFFFF) | 0x33000000));
         more.setContentDescription(getString(R.string.menu));
         pressAnim(more);
         more.setOnClickListener(v -> showMenu(v));
@@ -320,7 +344,7 @@ public class MainActivity extends Activity {
         levelBtns = new Button[names.length];
         for (int i = 0; i < names.length; i++) {
             final int lv = i;
-            Button b = btn(names[i], 0, 0, Pal.onSurface, 20, 14);
+            Button b = btn(names[i], 0, 0, pal.onSurface, 20, 14);
             gameBtns.add(b);
             b.setOnClickListener(v -> {
                 if (lv == game.level) return;
@@ -384,15 +408,18 @@ public class MainActivity extends Activity {
         }
 
         status = new TextView(this);
-        status.setGravity(Gravity.CENTER); status.setTextColor(Pal.primary);
+        status.setGravity(Gravity.CENTER); status.setTextColor(pal.primary);
         status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         LinearLayout progress = new LinearLayout(this);
         progress.setGravity(Gravity.CENTER);
         controls.addView(progress, new LinearLayout.LayoutParams(-1, dp(sideKeys ? 32 : 36)));
         progress.addView(status, new LinearLayout.LayoutParams(0, -1, 1));
-        cancelGenBtn = btn(getString(R.string.action_cancel), 0, Pal.outline, Pal.primary, 18, 13);
+        cancelGenBtn = btn(getString(R.string.action_cancel), 0, pal.outline, pal.primary, 18, 13);
+        cancelGenBtn.setPadding(dp(12), 0, dp(12), 0);
+        cancelGenBtn.setMinWidth(dp(64)); cancelGenBtn.setMinimumWidth(dp(64));
+        cancelGenBtn.setSingleLine(true);
         cancelGenBtn.setOnClickListener(v -> cancelGeneration());
-        progress.addView(cancelGenBtn, new LinearLayout.LayoutParams(dp(64), dp(30)));
+        progress.addView(cancelGenBtn, new LinearLayout.LayoutParams(-2, dp(30)));
 
         LinearLayout nums = null;
         for (int i = 1; i <= 9; i++) {
@@ -403,7 +430,7 @@ public class MainActivity extends Activity {
                 controls.addView(nums, row);
             }
             final int n = i;
-            Button b = btn(String.valueOf(i), Pal.container, 0, Pal.onContainer, 12, 18);
+            Button b = btn(String.valueOf(i), pal.container, 0, pal.onContainer, 12, 18);
             gameBtns.add(b);
             b.setOnClickListener(v -> fill(n));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, 1);
@@ -421,7 +448,7 @@ public class MainActivity extends Activity {
                 controls.addView(ops, row);
             }
             final int k = i;
-            Button b = btn(getString(opLabels[i]), 0, Pal.outline, Pal.primary, 24, 16);
+            Button b = btn(getString(opLabels[i]), 0, pal.outline, pal.primary, 24, 16);
             gameBtns.add(b);
             if (i == 2) markBtn = b;
             b.setOnClickListener(v -> {
@@ -440,8 +467,8 @@ public class MainActivity extends Activity {
 
     /** 标记模式开启时按钮高亮(填充容器色),关闭时为描边按钮。 */
     private void refreshMark() {
-        int tc = game.noteMode ? Pal.onContainer : Pal.primary;
-        markBtn.setBackground(ripple(game.noteMode ? Pal.container : 0, game.noteMode ? 0 : Pal.outline, 24,
+        int tc = game.noteMode ? pal.onContainer : pal.primary;
+        markBtn.setBackground(ripple(game.noteMode ? pal.container : 0, game.noteMode ? 0 : pal.outline, 24,
                 (tc & 0x00FFFFFF) | 0x33000000));
         markBtn.setTextColor(tc);
         markBtn.setSelected(game.noteMode);
@@ -451,18 +478,18 @@ public class MainActivity extends Activity {
         int selectedLevel = generating ? generationLevel : game.level;
         for (int i = 0; i < levelBtns.length; i++) {
             boolean on = i == selectedLevel;
-            int tc = on ? Pal.onContainer : Pal.onSurface;
-            levelBtns[i].setBackground(ripple(on ? Pal.container : 0, on ? 0 : Pal.outline, 20,
+            int tc = on ? pal.onContainer : pal.onSurface;
+            levelBtns[i].setBackground(ripple(on ? pal.container : 0, on ? 0 : pal.outline, 20,
                     (tc & 0x00FFFFFF) | 0x33000000));
             levelBtns[i].setTextColor(tc);
-            if (Pal.eink) levelBtns[i].setSelected(on);
+            if (pal.eink) levelBtns[i].setSelected(on);
         }
     }
 
     // ---------- 设置 / 关于(外观由各 flavor 的 Chrome 提供) ----------
 
     private void showMenu(View anchor) {
-        if (Pal.eink) {
+        if (pal.eink) {
             Chrome.menu(this, anchor, new String[]{getString(R.string.about)}, i -> showAbout());
         } else {
             Chrome.menu(this, anchor, new String[]{getString(R.string.settings), getString(R.string.about)},
@@ -481,10 +508,10 @@ public class MainActivity extends Activity {
                     + " items; expected " + Pal.SEEDS.length);
         }
         final int dotCount = Math.min(Pal.SEEDS.length, paletteNames.length);
-        final int[] pal = {prefs().getInt("pal", 0)};
-        if (dotCount == 0) pal[0] = 0;
-        else if (pal[0] >= dotCount) pal[0] = dotCount - 1;
-        if (pal[0] < 0) pal[0] = 0;
+        final int[] palIdx = {prefs().getInt("pal", 0)};
+        if (dotCount == 0) palIdx[0] = 0;
+        else if (palIdx[0] >= dotCount) palIdx[0] = dotCount - 1;
+        if (palIdx[0] < 0) palIdx[0] = 0;
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -498,8 +525,8 @@ public class MainActivity extends Activity {
         swRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView st = new TextView(this);
         st.setText(Pal.dynamicSupported() ? R.string.dynamic_color : R.string.dynamic_color_requires_12);
-        st.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16); st.setTextColor(Pal.onSurface);
-        M3Switch sw = new M3Switch(this);
+        st.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16); st.setTextColor(pal.onSurface);
+        M3Switch sw = new M3Switch(this, pal);
         sw.setContentDescription(st.getText());
         sw.setEnabled(Pal.dynamicSupported());
         swRow.setAlpha(Pal.dynamicSupported() ? 1f : 0.38f);
@@ -514,8 +541,8 @@ public class MainActivity extends Activity {
             for (int i = 0; i < dv.length; i++) {
                 GradientDrawable g = new GradientDrawable();
                 g.setShape(GradientDrawable.OVAL);
-                g.setColor(Pal.SEEDS[i][Pal.night ? 3 : 0]);
-                if (i == pal[0]) g.setStroke(dp(3), Pal.onSurface);
+                g.setColor(Pal.SEEDS[i][pal.night ? 3 : 0]);
+                if (i == palIdx[0]) g.setStroke(dp(3), pal.onSurface);
                 dv[i].setBackground(g);
                 dv[i].setAlpha(dyn[0] ? 0.3f : 1f);
             }
@@ -524,7 +551,7 @@ public class MainActivity extends Activity {
             final int k = i;
             View v = new View(this);
             v.setContentDescription(paletteNames[i]);
-            v.setOnClickListener(x -> { if (!dyn[0]) { pal[0] = k; paint.run(); } });
+            v.setOnClickListener(x -> { if (!dyn[0]) { palIdx[0] = k; paint.run(); } });
             pressAnim(v);
             dv[i] = v;
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(34), dp(34));
@@ -539,9 +566,9 @@ public class MainActivity extends Activity {
                 getString(R.string.action_cancel), getString(R.string.action_ok), () -> {
             SharedPreferences p = prefs();
             boolean changed = p.getInt("mode", 0) != mode[0]
-                    || p.getBoolean("dyn", false) != dyn[0] || p.getInt("pal", 0) != pal[0];
+                    || p.getBoolean("dyn", false) != dyn[0] || p.getInt("pal", 0) != palIdx[0];
             if (!changed) return;
-            p.edit().putInt("mode", mode[0]).putBoolean("dyn", dyn[0]).putInt("pal", pal[0]).apply();
+            p.edit().putInt("mode", mode[0]).putBoolean("dyn", dyn[0]).putInt("pal", palIdx[0]).apply();
             recreate();
         });
     }
@@ -564,11 +591,11 @@ public class MainActivity extends Activity {
         col.setOrientation(LinearLayout.VERTICAL);
         TextView name = new TextView(this);
         name.setText(R.string.app_name); name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-        name.setTextColor(Pal.onSurface);
+        name.setTextColor(pal.onSurface);
         TextView v = new TextView(this);
         v.setText(getString(R.string.about_version, ver, code));
         v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        v.setTextColor(Pal.onSurface);
+        v.setTextColor(pal.onSurface);
         col.addView(name); col.addView(v);
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, -2, 1);
         cp.leftMargin = dp(16);
@@ -579,7 +606,7 @@ public class MainActivity extends Activity {
     private TextView label(String t) {
         TextView v = new TextView(this);
         v.setText(t); v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        v.setTextColor(Pal.onSurface);
+        v.setTextColor(pal.onSurface);
         v.setPadding(0, dp(12), 0, dp(4));
         return v;
     }
@@ -590,7 +617,7 @@ public class MainActivity extends Activity {
         if (!game.isDirty()) { go.run(); return; }
         TextView mv = new TextView(this);
         mv.setText(msg); mv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        mv.setTextColor(Pal.onSurface);
+        mv.setTextColor(pal.onSurface);
         Chrome.dialog(this, title, mv, getString(R.string.action_cancel), getString(R.string.action_ok), go);
     }
 
@@ -660,7 +687,6 @@ public class MainActivity extends Activity {
         if (generating) status.setText(R.string.status_generating);
         if (cancelGenBtn != null) cancelGenBtn.setVisibility(generating ? View.VISIBLE : View.GONE);
         if (newGameBtn != null) newGameBtn.setEnabled(!generating);
-        for (Button b : levelBtns) if (b != null) b.setEnabled(!generating);
         for (Button b : gameBtns) b.setEnabled(!generating);
         board.setEnabled(!generating);
     }

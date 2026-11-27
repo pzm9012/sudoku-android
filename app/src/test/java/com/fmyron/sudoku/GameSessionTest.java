@@ -312,6 +312,38 @@ public class GameSessionTest {
         assertEquals(0, s.undoN);
     }
 
+    @Test public void evictedGroupedUndoLeavesNoPhantomNoOpStep() {
+        GameSession s = session();
+        int cell = 1, digit = s.solutionAt(cell);
+        // 在栈底制造一组 3 条的分组撤销(1 条清标记 + 1 条落子 + 1 条分组标记),占据 undo[0..2]。
+        assertTrue(s.toggleNote(2, digit));
+        assertTrue(s.fill(cell, digit));
+        // 压入 199 条单步操作,把组内成员挤出栈底(原本会让孤立的 UNDO_GROUP 停在 undo[0])。
+        int otherCell = 3;
+        for (int i = 0; i < GameState.UNDO_CAPACITY - 1; i++) {
+            assertTrue(s.toggleNote(otherCell, (i % 9) + 1));
+        }
+        // 每一次返回 true 的 undo 都必须真实改变盘面或标记,不能出现空撤销。
+        while (true) {
+            int[] prevCur = new int[GameSession.CELLS];
+            int[] prevNotes = new int[GameSession.CELLS];
+            for (int i = 0; i < GameSession.CELLS; i++) {
+                prevCur[i] = s.valueAt(i);
+                prevNotes[i] = s.noteAt(i);
+            }
+            if (!s.undo()) break;
+            boolean changed = false;
+            for (int i = 0; i < GameSession.CELLS; i++) {
+                if (s.valueAt(i) != prevCur[i] || s.noteAt(i) != prevNotes[i]) {
+                    changed = true;
+                    break;
+                }
+            }
+            assertTrue("undo 返回 true 时必须实际改变局面", changed);
+        }
+        assertEquals(0, s.undoN);
+    }
+
     @Test public void emptySessionRejectsActions() {
         GameSession s = new GameSession();
         assertFalse(s.fill(0, 1));

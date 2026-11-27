@@ -17,6 +17,7 @@
 7. 做了一轮代码审查并整改：删除 `onSaveInstanceState` 里从未被读回的棋局字段、存档改为 `apply()` + `onPause` 兜底、快照长度边界改为推导常量、生成器外层加重试上限、界面文字全部抽到 `strings.xml`；另修复 Eink 菜单左右描边被行背景盖住的问题。详见下文「代码审查与整改」。
 8. 增加英文支持：默认资源改为英文，简体中文移到 `values-zh`，应用名称随系统语言切换（`Sudoku` / `数独`）。`MainActivityUiTest` 原先硬编码了 12 处中文界面文字，改为按资源 ID 取值，测试不再依赖设备语言。
 9. 加入「填对自动清标记」：在 3×3 宫内填入正确数字后，同宫其他空格里该数字的候选标记自动消除；填错则一个标记都不动。实现放在 `MainActivity.set()`，`fill()` 与 `hint()` 共用。为此给撤销栈加了**分组标记**（`GameState.UNDO_GROUP + 条目数`，压在该组条目之上），使「落子 + 清若干标记」只占一步撤销；`GameState.valid()` 相应放行该标记。清除范围只限同宫（按需求原文），不含同行同列。
+10. 第三轮整改：修掉撤销栈淘汰后可能出现的「空撤销」；弹窗改为统一登记、Activity 销毁时收尾；配色从进程级静态字段改成每个 Activity 一份实例并加初始化保护；棋盘外框内缩半个线宽；顶栏按钮宽度改为自适应；墨水屏清单直接 `unspecified`。详见下文「第三轮代码审查与整改」。
 
 ## 多语言
 
@@ -50,6 +51,20 @@
 2. **棋局逻辑抽成可单测的 `GameSession`**：`given/cur/sol/notes`、撤销栈、选中格、标记模式与 `solved` 都集中到纯 Java 类；数组改为私有，`BoardView` 与测试通过只读访问器读取，`MainActivity` 只保留界面、生成调度与落盘。`pick()` 改为水库采样，不再每次分配 `int[81]`。新增 `GameSessionTest` 13 条，覆盖同宫清标记 + 整组撤销、分组存档往返、错误落子、清除保留隐藏标记、提示（选中格/无选中/满盘纠错）、改动判断、存档往返和撤销历史裁剪。
 3. **撤销编码集中到 `GameState`**：新增 `valueEntry`/`noteEntry`/`groupEntry` 与对应解析方法，`GameState.valid()` 和 `GameSession` 共用，`MainActivity` 不再重复 `*10`、`*512`、`200`。新增 `.github/workflows/verify.yml`，push/PR 时跑单元测试、三变体 Debug 构建（含 instrumentation 测试包）与 lint。
 4. **进程死亡后的首局难度**：`MainActivity.onCreate` 在没有存档时改用 Bundle 里最后选择的 `generationLevel`，避免首次生成过程中进程被杀、重开后静默退回简单难度。`MainActivityUiTest` 也补了一条「填对清同宫标记 + 一次撤销整组还原」的用例，但当前环境无设备，尚未实际运行。
+
+## 第三轮代码审查与整改
+
+第三轮审查确认没有功能缺陷，整改了下面这几处（改动集中在 `GameSession`、`Pal`、`MainActivity`、两个 flavor 的 `Chrome` 与 `BoardView`）。
+
+1. **撤销栈淘汰导致的「空撤销」**：撤销栈满时 `push()` 原先只丢栈底一条。分组标记压在该组成员**之上**，成员被逐条挤掉后标记会变成孤儿；它落到栈顶时 `undo()` 会先 `undoN--`，再算出 `steps = min(组内条数, 剩余条数) = 0`，循环不执行却仍返回 true —— 界面表现为「撤销没反应」，但状态栏被清空、还多落一次盘。现在 `push()` 丢栈底条目后会**连带清理紧邻的孤立分组标记**（标记永远在成员之上，所以栈底出现标记就说明其成员已全部淘汰，连续丢弃是安全的）；`undo()` 再加一条 `steps == 0` 时返回 false 的兜底，该分支现在只对旧存档里的孤儿标记生效。组成员只被淘汰一部分时仍靠 `min(组内条数, 剩余条数)` 收窄，整组仍是一次回退。
+2. **`GameState.valid()` 刻意不校验「分组标记条数 == 下方剩余条数」**：上面的淘汰场景会真实产生 `n > 下方条数` 的存档，加严会把正常存档判为损坏。这条不一致只能在 `undo()` 的 clamp 里兜，不要挪进校验。
+3. **弹窗统一登记**：两个 flavor 的 `Chrome.dialog`／`Chrome.menu`（共 4 处）改在 show 前把「幂等 dismiss」登记到 `MainActivity.trackPopup()`，并在 `OnDismissListener` 里 `untrackPopup()`；`onDestroy` 统一收尾，避免 Activity 销毁（`finish()`／换主题 `recreate()`）时留下泄漏的对话框或弹窗窗口。打开新弹窗会先关掉上一个，这是有意的模态语义，已写在 Javadoc 里；standard 侧的 `Chrome.dialog` 顺带从 `builder.show()` 改成 `create()` + `show()`，否则没有注册监听器的时机。
+4. **配色改为实例**：`Pal` 的色值字段从 `static` 改为实例字段，`MainActivity` 持有一份并注入 `BoardView`／`M3Switch`，不再有进程级可变全局态；`SEEDS`、`dynamicSupported()`、`mix()` 是纯常量／纯函数，刻意保持静态。新增 `initialized` 标记与 `requireInitialized()`，两个视图在构造时先断言已初始化，避免漏调 `init()` 时静默使用全 0（透明）颜色。`M3Switch` 构造签名因此变成 `(Context, Pal)`，会触发 lint `ViewConstructor` —— 已用 `@SuppressLint("ViewConstructor")` 标注（该视图只由代码创建，不存在 XML 膨胀路径），三个变体的 lint 计数因此维持在 14／5／5。
+5. **棋盘外框不再被裁**：非墨水屏路径把 `i = 0`／`i = 9` 的线内缩半个线宽（`thick / 2`、`W - thick / 2`），外框不再贴着 View 边界被裁掉一半、视觉宽度与内部粗线一致（右侧与下侧因此比旧版看起来更粗，是有意的修正）。`onTouchEvent` 另加 `cell <= 0` 防护：首帧绘制前 `cell` 还是 0，除零会得到 NaN／无穷大，索引不可控。
+6. **顶栏与按钮宽度自适应**：标题改为单行 + 尾部省略；「新游戏」「取消」从硬编码宽度改为 `wrap_content` + 最小宽度（88dp／64dp），长译文不再被截断。`refreshGenerationUi()` 删掉了重复的 `levelBtns` 使能循环——难度按钮本来就在 `gameBtns` 里，行为等价。
+7. **墨水屏清单方向**：`eink` flavor 用 `manifestPlaceholders` 只覆盖 `screenOrientation` 为 `unspecified`（占位符按键合并，`gameConfigChanges` 不受影响，已核对合并产物），墨水屏首启不再「清单先锁竖屏、`onCreate` 再解开」那一跳；平板仍由 `onCreate` 解除锁定，因为清单属性不能按 `sw600dp` 分档。
+
+验证（2026-11-27，无连接设备）：`testStandardDebugUnitTest` 25 条通过（`GameSessionTest` 14、`GameStateTest` 7、`SudokuTest` 4）；三变体 Debug、`assembleEinkRelease`、`assembleStandardDebugAndroidTest` 构建成功；三变体 lint 0 error / 14、5、5 warning。新用例 `evictedGroupedUndoLeavesNoPhantomNoOpStep` 做过反向验证：只把 `push()`／`undo()` 还原成修复前，该用例失败（`GameSessionTest` 14 条里 1 条失败），改回后全绿，说明它确实锁住了这个缺陷。**未验证**：边框内缩、顶栏按钮宽度、墨水屏真机旋转的目视效果（本轮没有连接设备），以及 `MainActivityUiTest` 未实跑。
 
 ## 当前构建版本
 
@@ -167,7 +182,7 @@ $env:GRADLE_USER_HOME = (Resolve-Path .\.gradle-home).Path
 - **难度行跟着棋盘走**：原先难度分段占满整行；横屏时移进左半屏、棋盘上方，宽度与棋盘上限一致并居中，避免四个按钮被拉成一长条。
 - **棋盘边长上限 480dp（仅平板）**：`BoardView.setMaxSize(px)` 在 `onMeasure` 里把 `min(可用宽, 可用高)` 再夹一次上限。平板上棋盘原本会被撑满——横屏时按高度铺满（模拟 800dp 高时装满约 690dp）、竖屏时按屏宽铺满（800dp 宽时接近整屏），比右侧键盘大出一截，两半屏明显头重脚轻。夹到 480dp 后：横屏棋盘 960px（=480dp）、难度行同步收窄到 480dp 与之左右对齐；竖屏棋盘也收到 480dp 并水平居中。上限传 0 表示不限制，手机与墨水屏都传 0，行为与之前完全一致。
 - **侧栏可滚动**：侧栏内容约需 300dp。窗口高度不足时（例如手机横屏只有约 192dp 可用）多余部分会被父容器裁掉、按钮直接消失，所以套了一层 `ScrollView`（`fillViewport`）。放得下时布局与不加容器完全一致，放不下时能滚动到。
-- **方向策略**：清单仍写 `screenOrientation="portrait"`，手机启动即竖屏、不会有旋转闪烁；`MainActivity.onCreate` 在 `Pal.eink || smallestScreenWidthDp >= 600` 时调用 `setRequestedOrientation(UNSPECIFIED)` 解除锁定，让平板跟随设备旋转。同时 `configChanges` 去掉了 `orientation|screenSize`，旋转会重建 Activity，由 `buildUi` 重新选择布局（原先带着这两项时旋转不重建，侧栏布局永远不会出现）。
+- **方向策略**：清单仍写 `screenOrientation="portrait"`（`eink` 变体由 `manifestPlaceholders` 覆盖为 `unspecified`），手机启动即竖屏、不会有旋转闪烁；`MainActivity.onCreate` 在 `pal.eink || smallestScreenWidthDp >= 600` 时调用 `setRequestedOrientation(UNSPECIFIED)` 解除锁定，让平板跟随设备旋转（墨水屏已在清单里放开，这次调用对它已成冗余，但平板仍需它——清单属性不能按 `sw600dp` 分档）。同时 `configChanges` 去掉了 `orientation|screenSize`，旋转会重建 Activity，由 `buildUi` 重新选择布局（原先带着这两项时旋转不重建，侧栏布局永远不会出现）。
 
 验证方式（这台设备本身是 400dp 宽的手机，用显示覆盖模拟平板）：
 

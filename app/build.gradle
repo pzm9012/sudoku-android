@@ -28,6 +28,7 @@ android {
             minSdk = 21
             applicationIdSuffix = '.eink'
             versionNameSuffix = '-eink'
+            manifestPlaceholders = [gameOrientation: 'unspecified']
         }
     }
     sourceSets {

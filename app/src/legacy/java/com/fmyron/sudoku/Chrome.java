@@ -22,7 +22,7 @@ final class Chrome {
     interface OnPick { void pick(int index); }
 
     private static Button textBtn(MainActivity m, String t) {
-        Button b = m.btn(t, 0, 0, Pal.primary, 20, 14);
+        Button b = m.btn(t, 0, 0, m.pal.primary, 20, 14);
         b.setPadding(m.dp(16), 0, m.dp(16), 0);
         return b;
     }
@@ -34,11 +34,11 @@ final class Chrome {
         LinearLayout card = new LinearLayout(m);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(m.dp(24), m.dp(24), m.dp(24), m.dp(16));
-        card.setBackground(m.shape(Pal.floatingSurface, Pal.eink ? Color.BLACK : 0, 28));
+        card.setBackground(m.shape(m.pal.floatingSurface, m.pal.eink ? Color.BLACK : 0, 28));
         if (title != null) {
             TextView t = new TextView(m);
             t.setText(title); t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
-            t.setTextColor(Pal.onSurface);
+            t.setTextColor(m.pal.onSurface);
             card.addView(t);
         }
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, -2);
@@ -64,10 +64,13 @@ final class Chrome {
         w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         int sw = m.getResources().getDisplayMetrics().widthPixels;
         w.setLayout(Math.min(sw - m.dp(48), m.dp(560)), ViewGroup.LayoutParams.WRAP_CONTENT);
-        if (Pal.eink) {
+        if (m.pal.eink) {
             w.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             w.setWindowAnimations(0);
         }
+        Runnable dismiss = () -> { if (dlg.isShowing()) dlg.dismiss(); };
+        dlg.setOnDismissListener(d -> m.untrackPopup(dismiss));
+        m.trackPopup(dismiss);
         dlg.show();
     }
 
@@ -80,15 +83,15 @@ final class Chrome {
         // 只剩上下两端各 8dp 的描边露出来,看起来像左右边框消失了。
         // 横向留出与圆角半径(12dp)等宽的内边距,行背景便不再压到描边和圆角上;
         // 纵向维持原有 8dp,上下边框本来就可见,不做改动。
-        int padH = Pal.eink ? m.dp(12) : 0;
+        int padH = m.pal.eink ? m.dp(12) : 0;
         col.setPadding(padH, m.dp(8), padH, m.dp(8));
         for (int i = 0; i < items.length; i++) {
             final int k = i;
             TextView it = new TextView(m);
             it.setText(items[i]); it.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-            it.setTextColor(Pal.onSurface); it.setGravity(Gravity.CENTER_VERTICAL);
+            it.setTextColor(m.pal.onSurface); it.setGravity(Gravity.CENTER_VERTICAL);
             it.setPadding(m.dp(16), 0, m.dp(16), 0);
-            if (Pal.eink) {
+            if (m.pal.eink) {
                 // 菜单行不描边；按下或键盘聚焦时反白，保持黑白反馈和可操作性。
                 int[][] states = {{android.R.attr.state_pressed}, {android.R.attr.state_focused}, {}};
                 it.setTextColor(new ColorStateList(states, new int[]{Color.WHITE, Color.WHITE, Color.BLACK}));
@@ -99,17 +102,20 @@ final class Chrome {
                 it.setBackground(background);
                 it.setFocusable(true);
             } else {
-                it.setBackground(m.ripple(0, 0, 0, (Pal.onSurface & 0x00FFFFFF) | 0x1F000000));
+                it.setBackground(m.ripple(0, 0, 0, (m.pal.onSurface & 0x00FFFFFF) | 0x1F000000));
             }
             it.setOnClickListener(v -> { pw.dismiss(); cb.pick(k); });
             col.addView(it, new LinearLayout.LayoutParams(-1, m.dp(48)));
         }
         pw.setContentView(col);
         pw.setWidth(m.dp(176)); pw.setHeight(ViewGroup.LayoutParams.WRAP_CONTENT);
-        pw.setBackgroundDrawable(m.shape(Pal.floatingSurface, Pal.eink ? Color.BLACK : 0, 12));
-        pw.setElevation(Pal.eink ? 0 : m.dp(6));
-        if (Pal.eink) pw.setAnimationStyle(0);
+        pw.setBackgroundDrawable(m.shape(m.pal.floatingSurface, m.pal.eink ? Color.BLACK : 0, 12));
+        pw.setElevation(m.pal.eink ? 0 : m.dp(6));
+        if (m.pal.eink) pw.setAnimationStyle(0);
         pw.setOutsideTouchable(true); pw.setFocusable(true);
+        Runnable dismiss = () -> { if (pw.isShowing()) pw.dismiss(); };
+        pw.setOnDismissListener(() -> m.untrackPopup(dismiss));
+        m.trackPopup(dismiss);
         pw.showAsDropDown(anchor, anchor.getWidth() - m.dp(176), 0);
     }
 
@@ -121,15 +127,15 @@ final class Chrome {
         final Runnable paint = () -> {
             for (int i = 0; i < bs.length; i++) {
                 boolean on = i == sel[0];
-                int tc = on ? Pal.onContainer : Pal.onSurface;
-                bs[i].setBackground(m.ripple(on ? Pal.container : 0, on ? 0 : Pal.outline, 20,
+                int tc = on ? m.pal.onContainer : m.pal.onSurface;
+                bs[i].setBackground(m.ripple(on ? m.pal.container : 0, on ? 0 : m.pal.outline, 20,
                         (tc & 0x00FFFFFF) | 0x33000000));
                 bs[i].setTextColor(tc);
             }
         };
         for (int i = 0; i < bs.length; i++) {
             final int k = i;
-            Button b = m.btn(names[i], 0, 0, Pal.onSurface, 20, 14);
+            Button b = m.btn(names[i], 0, 0, m.pal.onSurface, 20, 14);
             b.setOnClickListener(v -> { sel[0] = k; paint.run(); });
             bs[i] = b;
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -1, 1);

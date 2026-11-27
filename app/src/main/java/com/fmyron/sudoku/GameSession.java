@@ -142,6 +142,7 @@ final class GameSession {
         if (GameState.isGroupEntry(top)) {
             undoN--;
             steps = Math.min(GameState.groupCount(top), undoN);
+            if (steps == 0) return false;
         } else {
             steps = 1;
         }
@@ -234,8 +235,11 @@ final class GameSession {
 
     private void push(int entry) {
         if (undoN == undo.length) {
-            System.arraycopy(undo, 1, undo, 0, undoN - 1);
-            undoN--;
+            int drop = 1;
+            // 若丢掉栈底条目后紧接着暴露出孤立的分组标记,一并清理,避免撤销到底时触发空撤销。
+            while (drop < undoN && GameState.isGroupEntry(undo[drop])) drop++;
+            System.arraycopy(undo, drop, undo, 0, undoN - drop);
+            undoN -= drop;
         }
         undo[undoN++] = entry;
     }

@@ -4,7 +4,14 @@ import android.content.Context;
 import android.graphics.Color;
 import android.os.Build;
 
-/** Material 3 配色:固定色板(浅/深)或系统动态取色(Android 12+)。 */
+/**
+ * Material 3 配色:固定色板(浅/深)或系统动态取色(Android 12+)。
+ *
+ * <p>每个 Activity 持有一份 {@code Pal} 实例,必须先调用 {@link #init} 再读取颜色字段
+ * (未初始化时所有颜色默认值为 0)。预设色板 {@link #SEEDS} 与无状态工具方法
+ * ({@link #dynamicSupported()}、{@link #mix}) 刻意保持静态,仅将当前主题解析后的色值
+ * 存在实例字段中。</p>
+ */
 final class Pal {
     // 每个色板:{浅 primary, 浅 container, 浅 onContainer, 深 primary, 深 container, 深 onContainer}
     static final int[][] SEEDS = {
@@ -16,8 +23,9 @@ final class Pal {
         {0xFFB45309, 0xFFFFDCC2, 0xFF2E1500, 0xFFFFB77C, 0xFF7A3A00, 0xFFFFDCC2},
     };
 
-    static boolean night, eink;
-    static int surface, onSurface, primary, onPrimary, container, onContainer,
+    private boolean initialized;
+    boolean night, eink;
+    int surface, onSurface, primary, onPrimary, container, onContainer,
             outline, variant, error, selCell, sameCell, peerCell, hintCell, floatingSurface;
 
     static boolean dynamicSupported() { return Build.VERSION.SDK_INT >= 31; }
@@ -28,12 +36,17 @@ final class Pal {
                 (int) (Color.blue(a) * (1 - t) + Color.blue(b) * t));
     }
 
-    static void init(Context c, boolean dark, boolean dynamic, int palette) {
+    void requireInitialized() {
+        if (!initialized) throw new IllegalStateException("Pal.init() must be called before use");
+    }
+
+    void init(Context c, boolean dark, boolean dynamic, int palette) {
         eink = c.getResources().getBoolean(R.bool.eink_mode);
         night = dark && !eink;
         if (eink) {
             surface = container = floatingSurface = selCell = sameCell = peerCell = hintCell = Color.WHITE;
             onSurface = primary = onPrimary = onContainer = outline = variant = error = Color.BLACK;
+            initialized = true;
             return;
         }
         if (dark) {
@@ -77,5 +90,6 @@ final class Pal {
         selCell = container;
         sameCell = mix(container, surface, 0.5f);
         peerCell = mix(container, surface, 0.8f);
+        initialized = true;
     }
 }

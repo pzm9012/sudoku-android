@@ -26,7 +26,7 @@ final class Chrome {
         AlertDialog.Builder builder = new AlertDialog.Builder(m);
         if (title != null) {
             SpannableString text = new SpannableString(title);
-            text.setSpan(new ForegroundColorSpan(Pal.onSurface), 0, text.length(),
+            text.setSpan(new ForegroundColorSpan(m.pal.onSurface), 0, text.length(),
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             builder.setTitle(text);
         }
@@ -34,12 +34,16 @@ final class Chrome {
         builder.setView(body);
         if (neg != null) builder.setNegativeButton(neg, null);
         builder.setPositiveButton(pos, (dialog, which) -> { if (onPos != null) onPos.run(); });
-        AlertDialog dialog = builder.show();
+        AlertDialog dialog = builder.create();
+        Runnable dismiss = () -> { if (dialog.isShowing()) dialog.dismiss(); };
+        dialog.setOnDismissListener(d -> m.untrackPopup(dismiss));
+        m.trackPopup(dismiss);
+        dialog.show();
         // 给系统窗口背景着色，保留其圆角和内边距。
         Drawable background = dialog.getWindow().getDecorView().getBackground();
-        if (background != null) background.mutate().setTint(Pal.floatingSurface);
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(Pal.primary);
-        if (neg != null) dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(Pal.primary);
+        if (background != null) background.mutate().setTint(m.pal.floatingSurface);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(m.pal.primary);
+        if (neg != null) dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setTextColor(m.pal.primary);
     }
 
     static void menu(MainActivity m, View anchor, String[] items, OnPick callback) {
@@ -48,19 +52,22 @@ final class Chrome {
         popup.setDropDownGravity(Gravity.END);
         popup.setWidth(m.dp(176));
         popup.setModal(true);
-        popup.setBackgroundDrawable(m.shape(Pal.floatingSurface, 0, 12));
-        popup.setListSelector(m.ripple(0, 0, 0, (Pal.onSurface & 0x00FFFFFF) | 0x1F000000));
+        popup.setBackgroundDrawable(m.shape(m.pal.floatingSurface, 0, 12));
+        popup.setListSelector(m.ripple(0, 0, 0, (m.pal.onSurface & 0x00FFFFFF) | 0x1F000000));
         popup.setAdapter(new ArrayAdapter<String>(m, android.R.layout.simple_list_item_1, items) {
             @Override public View getView(int position, View recycled, ViewGroup parent) {
                 TextView row = (TextView) super.getView(position, recycled, parent);
-                row.setTextColor(Pal.onSurface);
+                row.setTextColor(m.pal.onSurface);
                 return row;
             }
         });
+        Runnable dismiss = () -> { if (popup.isShowing()) popup.dismiss(); };
+        popup.setOnDismissListener(() -> m.untrackPopup(dismiss));
         popup.setOnItemClickListener((parent, view, position, id) -> {
             popup.dismiss();
             callback.pick(position);
         });
+        m.trackPopup(dismiss);
         popup.show();
         popup.getListView().setDivider(null);
     }
@@ -71,12 +78,12 @@ final class Chrome {
         group.setLayoutParams(new LinearLayout.LayoutParams(-1, -2));
         ColorStateList tint = new ColorStateList(
                 new int[][]{{android.R.attr.state_checked}, {}},
-                new int[]{Pal.primary, Pal.outline});
+                new int[]{m.pal.primary, m.pal.outline});
         for (int i = 0; i < names.length; i++) {
             RadioButton button = new RadioButton(m);
             button.setText(names[i]);
             button.setId(100 + i);
-            button.setTextColor(Pal.onSurface);
+            button.setTextColor(m.pal.onSurface);
             button.setButtonTintList(tint);
             group.addView(button);
         }

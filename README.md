@@ -78,7 +78,7 @@ Release 是长期归档，适合发版（artifact 只保留 14 天）。同一 t
 ## 测试与静态检查
 
 ```powershell
-# JVM 单元测试（GameSessionTest 13 + GameStateTest 7 + SudokuTest 4，共 24 条）
+# JVM 单元测试（GameSessionTest 14 + GameStateTest 7 + SudokuTest 4，共 25 条）
 .\gradlew.bat testStandardDebugUnitTest
 
 # 静态检查（三个变体）
@@ -137,7 +137,7 @@ adb shell am instrument -w com.fmyron.sudoku.test/com.fmyron.sudoku.MainActivity
 - 平板布局是在 400dp 宽的手机上用 `wm size` / `wm density` 覆盖模拟 `sw800dp` 验证的，没有真实平板设备；墨水屏横屏同样只在模拟屏尺寸下看过
 - 极限难度的给定数目标为 24，有限次重试下仍可能达不到；给定数不等于解题技巧难度
 - 图标外框在圆形遮罩下会被切掉四角（外框半对角约 41dp，超出 66dp 安全圆的半径）
-- Android 16 起系统会忽略固定屏幕方向，但目前只对 `sw600dp` 及以上的大屏生效；手机侧仍由清单锁竖屏，平板在 `onCreate` 里解除锁定
+- Android 16 起系统会忽略固定屏幕方向，但目前只对 `sw600dp` 及以上的大屏生效；`standard`／`legacy` 手机侧仍由清单锁竖屏，平板在 `onCreate` 里解除锁定；`eink` 清单直接是 `unspecified`，不再需要「先锁竖屏、再在 `onCreate` 解开」
 - 未声明开源许可证
 
 ## 文档
