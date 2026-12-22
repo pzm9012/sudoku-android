@@ -64,7 +64,6 @@
 - 真机验证覆盖了 `standard` 变体在 Android 17（API 37，arm64）深浅色外观与 instrumentation 套件，以及同机 `eink` 竖/横屏布局；Android 5.x、32 位 ARM、`legacy` 变体、真实墨水屏与真实平板仍待真机验证
 - 极限难度的给定数目标为 24，有限次重试下仍可能达不到；给定数不等于解题技巧难度
 - 图标外框在圆形遮罩下会被切掉四角（外框半对角约 41dp，超出 66dp 安全圆的半径）
-- 未声明开源许可证
 
 ## 文档
 
@@ -75,3 +74,7 @@
 - [docs/WORKFLOW.md](docs/WORKFLOW.md)：本地构建、单测、lint、真机验证与 CI/Release 流程
 - [docs/PROGRESS.md](docs/PROGRESS.md)：开发演进、代码审查整改、验证记录与待办
 - [docs/LEARNINGS.md](docs/LEARNINGS.md)：真机调试、构建与 CI 踩坑记录及设计取舍
+
+## 许可证
+
+本项目采用 [MIT License](LICENSE) 开源许可证。
