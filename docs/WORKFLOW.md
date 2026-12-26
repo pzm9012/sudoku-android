@@ -2,7 +2,9 @@
 
 ## 构建环境
 
-- JDK 17、Android SDK（`compileSdk = 37`、`targetSdk = 37`）、AGP `9.5.2`、[Gradle Wrapper](../gradle/wrapper/gradle-wrapper.properties) `9.9.1`。
+- Java 源码与字节码兼容级别均为 17。CI 使用 JDK 17，本地也可用 JDK 21 构建。
+- 在 Android Studio 的 SDK Manager 中安装 Android SDK Platform 37.2，或运行 `sdkmanager "platforms;android-37.2"`。项目通过 `compileSdk = 37` 和 `compileSdkMinor = 2` 选择该平台，`targetSdk = 37`。
+- 使用 AGP `9.5.3` 和 [Gradle Wrapper](../gradle/wrapper/gradle-wrapper.properties) `9.9.4`。升级 Wrapper 时同步更新 `distributionSha256Sum`，校验值见 [Gradle 官方校验和](https://gradle.org/release-checksums/)。
 - 受限环境（如只允许写工程目录的沙箱）需先将 `GRADLE_USER_HOME` 指向工程内缓存目录：
 
 ```powershell
@@ -17,7 +19,7 @@ $env:GRADLE_USER_HOME = (Resolve-Path .\.gradle-home).Path
 # JVM 单元测试（GameSessionTest 14 + GameStateTest 7 + SudokuTest 4，共 25 条）
 .\gradlew.bat testStandardDebugUnitTest
 
-# 静态检查（三个变体；当前预期 0 error，warning 计数为 standard 14 / legacy 5 / eink 5）
+# 静态检查（三个变体；当前预期 0 error，warning 计数为 standard 13 / legacy 4 / eink 4）
 .\gradlew.bat lintStandardDebug lintLegacyDebug lintEinkDebug
 
 # 三变体 Debug 包与 Eink Release 包
@@ -101,4 +103,4 @@ adb shell wm size reset; adb shell wm density reset     # 测完还原
   - 同名 Release 已存在：`gh release upload --clobber`（重跑幂等）。
   - tag 已在远端但无 Release：`gh release create` **不带** `--target`（避免移动已有 tag）。
   - 两者均不存在：`gh release create --target $GITHUB_SHA` 固化在本次提交上，同时使用 `--notes` 与 `--generate-notes`。
-- **运行环境**：Actions 使用 `actions/checkout@v7`、`actions/setup-java@v6`（`distribution: temurin`）、`actions/upload-artifact@v7`（均基于 node24）；`ubuntu-latest` 先接受 SDK 许可并补装 `platforms;android-37`，缺失 build-tools 由 AGP 自动下载。
+- **运行环境**：Actions 使用 `actions/checkout@v7`、`actions/setup-java@v6`（`distribution: temurin`）、`actions/upload-artifact@v7`（均基于 node24）。两条工作流都在 `ubuntu-latest` 上尝试接受 SDK 许可并预装 `platforms;android-37.2`。许可已接受时，AGP 可以自动补装缺失的平台和 Build Tools。

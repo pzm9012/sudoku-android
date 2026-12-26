@@ -63,14 +63,14 @@ jobs:
           cache: gradle
 
       # 跑在 GitHub 托管的 ubuntu 镜像上，SDK 已预装；接手 license 后 AGP 会自行补装缺失的
-      # platform / build-tools（compileSdk 37 不一定在镜像里）。
+      # platform / build-tools（SDK 37.2 不一定在镜像里）。
       - name: Accept Android SDK licenses
         run: |
           sdkmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           if [ -x "$sdkmanager" ]; then
             yes | "$sdkmanager" --licenses > /dev/null 2>&1 || true
-            "$sdkmanager" --install "platforms;android-37" > /dev/null 2>&1 || \
-              echo "::warning::platforms;android-37 未能预装，交给 AGP 自动下载"
+            "$sdkmanager" --install "platforms;android-37.2" > /dev/null 2>&1 || \
+              echo "::warning::platforms;android-37.2 未能预装，交给 AGP 自动下载"
           else
             echo "::warning::找不到 sdkmanager，跳过 license 接受步骤"
           fi

@@ -65,6 +65,13 @@
 - **题库抽查**：JVM 每档抽查 30 题（共 120 题）均通过唯一解校验。
 - **多语言与图标产物**：`aapt2` 核对三变体 APK 均含中英文 `application-label`、`locales: '--_--' 'zh'`、29 项键一致，以及彩色/墨水屏图标覆盖和 `ic_about_logo.xml`。
 - **自动清标记**：早期经 2 万次随机操作及小容量（9）撤销仿真，后续已全部转入 `GameStateTest` 与 `GameSessionTest` 单测。
+- **Gradle 9.9.3 升级**（2026-12-06）：wrapper 由 9.9.1 升到 9.9.3（wrapper jar、`gradlew`、`gradlew.bat` 一并重生成），AGP 仍 `9.5.2`，`compileSdk` / `targetSdk` 仍 37，源码无改动。验证：25 条单测、三变体 Debug、`assembleEinkRelease`、`assembleStandardDebugAndroidTest` 全部通过；lint 0 error，警告数由 14/5/5 降为 13/4/4（`AndroidGradlePluginVersion` 那条随之消失）。Gradle 仍提示存在“与 Gradle 10 不兼容”的弃用（`Configuration.setVisible`，来自 AGP 自身，Gradle 11 才移除），不影响当前版本。
+
+- **构建工具与 SDK 升级**（2026-12-26）
+  - Gradle Wrapper 升至 `9.9.4` 并固定发行包 SHA-256，AGP 升至 `9.5.3`。本地和两条 CI 工作流使用 Android SDK Platform 37.2。
+  - 在 Windows 上用 JDK 21 重新执行全部 202 个选定任务。25 项单测、三变体 Debug、Eink 未签名 Release 和 Standard 测试 APK 构建均通过。三变体 lint 均为 0 错误，按 standard、legacy、eink 顺序分别有 13、4、4 条警告。仍有 `Configuration.setVisible` 弃用提示。
+  - lint 模型确认编译平台为 `android-37.2`，Java 兼容级别为 17。用 `aapt` 核对 APK，三变体的 `targetSdk` 均为 37，`minSdk` 依次为 30、21、21。
+  - 两条工作流均通过本地 YAML 解析和 SDK 安装步骤的 Bash 语法检查。本次未运行 GitHub Actions 或真机测试。
 
 ## 剩余风险与待办
 
@@ -77,5 +84,5 @@
 
 - **图标圆形遮罩裁角**：外框视觉宽 58dp（半对角约 41dp），超出 66dp 安全圆半径 33dp，圆形遮罩会切掉四角；彻底避免需缩至约 47dp（画布 43%）。矢量 `A` 圆弧命令目前仅编译级验证。
 - **极限档给定数**：目标 24 在有限重试下仍可能达不到，且给定数不代表推理难度。
-- **待评估重构**：三套生成取消计数（`generationEpoch`/`gen`/`myGenerationEpoch`）可合并为令牌对象；`M3Switch` 尚未做 RTL 镜像；`BoardView` 缺无障碍描述；Gradle Wrapper 升级 9.9.2 评估；尚未声明开源许可证。
-- **既有 lint warning（预期内）**：`standard` 14 条（`legacy`/`eink` 各 5 条），包括 `ObsoleteSdkInt` 9 条、`ClickableViewAccessibility` 1 条、`ViewConstructor` 1 条、`DiscouragedApi` 1 条（手机固定竖屏）、`DataExtractionRules` 1 条、`AndroidGradlePluginVersion` 1 条。
+- **待评估重构**：三套生成取消计数（`generationEpoch`/`gen`/`myGenerationEpoch`）可合并为令牌对象；`M3Switch` 尚未做 RTL 镜像；`BoardView` 缺无障碍描述。
+- **既有 lint warning（预期内）**：`standard` 13 条（`legacy`/`eink` 各 4 条），包括 `ObsoleteSdkInt` 9 条、`ClickableViewAccessibility` 1 条、`ViewConstructor` 1 条、`DiscouragedApi` 1 条（手机固定竖屏）、`DataExtractionRules` 1 条。

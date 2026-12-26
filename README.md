@@ -28,7 +28,7 @@
 
 ## 快速构建与测试
 
-需要 JDK 17 与 Android SDK（`compileSdk` / `targetSdk` 37）。Gradle Wrapper 固定 9.9.1，AGP 9.5.2。
+需要 JDK 17 或兼容版本与 Android SDK Platform 37.2（`platforms;android-37.2`）。项目使用 Gradle Wrapper 9.9.4 和 AGP 9.5.3，`targetSdk` 保持 37。
 
 ```powershell
 # 三变体 Debug 包与 Eink Release 包

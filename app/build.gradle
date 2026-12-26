@@ -2,6 +2,7 @@ plugins { id 'com.android.application' }
 android {
     namespace = 'com.fmyron.sudoku'
     compileSdk = 37
+    compileSdkMinor = 2
     defaultConfig {
         applicationId = 'com.fmyron.sudoku'
         targetSdk = 37

@@ -34,6 +34,10 @@
    - `clean` 删掉调试签名中间产物后首次构建易在 `validateSigning*` 失败，原样重跑一次即可通过（已复现三次）。
 5. **比较包体积需区分是否压缩**
    - 历史构建中 `standard` 的原始 DEX 更小，但因 APK ZIP 条目未压缩存放，最终 APK 体积反而更大；比较包体时需先区分 Debug/Release 及 ZIP 压缩方式。
+6. **minor SDK（37.1 / 37.2）不能作为 `targetSdk`**
+   - `targetSdk = 37.2` **不报错**，却被 Groovy 悄悄截断成 37（以为升了其实没升）；`targetSdkVersion "37.2"` 则明确报 `'37.2' is not a valid API level.`。官方规定 minor SDK 不可被 target 或 require，其行为变更不由 `targetSdkVersion` 门控，`SDK_INT` 也仍是 37。
+   - 项目用 `compileSdk = 37` 和 `compileSdkMinor = 2` 编译到 `android-37.2`。调用 37.2 新增 API 时，先判断 `SDK_INT >= 36`，再比较 `Build.VERSION.SDK_INT_FULL` 与 `Build.VERSION_CODES_FULL.CINNAMON_BUN_2`。参见 [Android 版本配置说明](https://developer.android.com/studio/publish/versioning)。
+   - 编译平台升级时，同时核对 `verify.yml` 和 `build-apk.yml` 的 SDK 预装包名。当前两者均为 `platforms;android-37.2`。
 
 ## GitHub Actions 与 Release 发布
 
