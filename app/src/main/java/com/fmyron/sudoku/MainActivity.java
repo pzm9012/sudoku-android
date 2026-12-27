@@ -635,32 +635,16 @@ public class MainActivity extends Activity {
         refreshLevels();
         refreshGenerationUi();
         generationTask = GENERATOR.submit(() -> {
-            final int[][] r;
+            int[][] result;
             try {
-                r = new Sudoku().generate(lv);
+                result = new Sudoku().generate(lv);
             } catch (RuntimeException e) {
-                runOnUiThread(() -> {
-                    if (my != gen || epoch != generationEpoch || isFinishing() || isDestroyed()) return;
-                    generationTask = null;
-                    generating = false;
-                    if (myGenerationEpoch == generationEpoch) generationEpoch++;
-                    refreshLevels();
-                    showIdleGameStatus(true);
-                    refreshGenerationUi();
-                });
-                return;
+                result = null;
             }
+            final int[][] generated = result;
             runOnUiThread(() -> {
                 if (my != gen || epoch != generationEpoch || isFinishing() || isDestroyed()) return;
-                generationTask = null;
-                generating = false;
-                if (myGenerationEpoch == generationEpoch) generationEpoch++;
-                game.reset(lv, r[0], r[1]);
-                refreshMark();
-                saveGame();
-                status.setText("");
-                board.invalidate();
-                refreshGenerationUi();
+                finishGeneration(generated, generated == null);
             });
         });
     }
@@ -668,12 +652,22 @@ public class MainActivity extends Activity {
     private void cancelGeneration() {
         if (!generating) return;
         gen++;
-        if (myGenerationEpoch == generationEpoch) generationEpoch++;
         if (generationTask != null) generationTask.cancel(true);
+        finishGeneration(null, false);
+    }
+
+    private void finishGeneration(int[][] result, boolean failed) {
+        if (myGenerationEpoch == generationEpoch) generationEpoch++;
         generationTask = null;
         generating = false;
+        if (result != null) {
+            game.reset(generationLevel, result[0], result[1]);
+            refreshMark();
+            saveGame();
+            board.invalidate();
+        }
         refreshLevels();
-        showIdleGameStatus(false);
+        showIdleGameStatus(failed);
         refreshGenerationUi();
     }
 

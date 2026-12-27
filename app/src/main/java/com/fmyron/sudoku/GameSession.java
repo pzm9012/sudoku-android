@@ -199,7 +199,6 @@ final class GameSession {
      * 清标记与落子合成一组,撤销时整组一起回退。
      */
     private void set(int cell, int value) {
-        int[] cleared = null;
         int clearedN = 0;
         if (value != 0 && value == sol[cell]) {
             int bit = 1 << (value - 1), r0 = cell / 27 * 3, c0 = cell % 9 / 3 * 3;
@@ -208,15 +207,12 @@ final class GameSession {
                     int k = r * 9 + c;
                     // 已填格上的残留标记是被遮住的,不必动(清空该格后标记仍会回来)。
                     if (k != cell && cur[k] == 0 && (notes[k] & bit) != 0) {
-                        if (cleared == null) cleared = new int[9];
-                        cleared[clearedN++] = k;
+                        setNotes(k, notes[k] & ~bit);
+                        clearedN++;
                     }
                 }
             }
         }
-        for (int t = 0; t < clearedN; t++)
-            push(GameState.noteEntry(cleared[t], notes[cleared[t]]));
-        for (int t = 0; t < clearedN; t++) notes[cleared[t]] &= ~(1 << (value - 1));
         push(GameState.valueEntry(cell, cur[cell]));
         if (clearedN > 0) push(GameState.groupEntry(clearedN + 1));
         cur[cell] = value;

@@ -28,14 +28,20 @@ final class Sudoku {
     }
 
     /** 回溯;random 为真时随机顺序取第一个解,否则数解直到 limit。 */
-    private boolean solve(boolean random) {
+    private boolean solve(boolean random, int[] firstSolution) {
         checkCancelled();
         int best = -1, bc = 10, bm = 0;
         for (int i = 0; i < 81; i++) if (g[i] == 0) {
             int m = cand(i), c = Integer.bitCount(m);
             if (c < bc) { bc = c; best = i; bm = m; if (c <= 1) break; }
         }
-        if (best < 0) { count++; return random || count >= limit; }
+        if (best < 0) {
+            if (count == 0 && firstSolution != null) {
+                System.arraycopy(g, 0, firstSolution, 0, g.length);
+            }
+            count++;
+            return random || count >= limit;
+        }
         if (bc == 0) return false;
         if (random) {
             int[] vs = new int[bc]; int n = 0;
@@ -44,7 +50,7 @@ final class Sudoku {
             for (int k = 0; k < n; k++) {
                 checkCancelled();
                 put(best, vs[k]);
-                if (solve(true)) { return true; }
+                if (solve(true, null)) { return true; }
                 del(best);
             }
         } else {
@@ -52,7 +58,7 @@ final class Sudoku {
                 checkCancelled();
                 int bit = candidates & -candidates;
                 put(best, Integer.numberOfTrailingZeros(bit) + 1);
-                if (solve(false)) { del(best); return true; }
+                if (solve(false, firstSolution)) { del(best); return true; }
                 del(best);
             }
         }
@@ -61,8 +67,12 @@ final class Sudoku {
 
     /** 数出题目的解的个数,最多数到 max。 */
     int countSolutions(int[] puzzle, int max) {
+        return countSolutions(puzzle, max, null);
+    }
+
+    private int countSolutions(int[] puzzle, int max, int[] firstSolution) {
         load(puzzle); count = 0; limit = max;
-        solve(false);
+        solve(false, firstSolution);
         return count;
     }
 
@@ -79,7 +89,7 @@ final class Sudoku {
             int v = g[idx];
             del(idx);
             count = 0; limit = 2;
-            solve(false);
+            solve(false, null);
             if (count != 1) put(idx, v); else left--;
         }
         return g.clone();
@@ -105,7 +115,7 @@ final class Sudoku {
         for (int attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
             checkCancelled();
             load(new int[81]); count = 0;
-            solve(true);
+            solve(true, null);
             int[] sol = g.clone();
             int[] best = null; int bestN = 82;
             for (int t = 0; t < tries; t++) {
@@ -116,11 +126,9 @@ final class Sudoku {
             }
             // 独立校验:用全新的求解过程确认恰好 1 个解,且该解就是 sol。
             // 不通过就整轮重来——绝不返回一个存在多解的题目给玩家。
-            if (countSolutions(best, 2) != 1) continue;
-            int[] chk = best.clone();
-            load(chk); count = 0; limit = 1;
-            solve(true);
-            if (!Arrays.equals(g, sol)) continue;
+            int[] firstSolution = new int[g.length];
+            if (countSolutions(best, 2, firstSolution) != 1) continue;
+            if (!Arrays.equals(firstSolution, sol)) continue;
             return new int[][]{best, sol};
         }
         throw new IllegalStateException(

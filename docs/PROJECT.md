@@ -8,7 +8,7 @@
 
 ## 当前版本与变体
 
-当前版本 `versionName = 1.0.2`、`versionCode = 3`（`legacy` / `eink` 另有 `-legacy` / `-eink` 后缀）。升版本时同时改 [app/build.gradle](../app/build.gradle) 的这两个字段，`versionCode` 必须递增才能覆盖安装。
+当前版本 `versionName = 1.0.3`、`versionCode = 4`（`legacy` / `eink` 另有 `-legacy` / `-eink` 后缀）。升版本时同时改 [app/build.gradle](../app/build.gradle) 的这两个字段，`versionCode` 必须递增才能覆盖安装。
 
 | Flavor | 最低系统 | 应用 ID | 外观与差异 |
 | --- | --- | --- | --- |
